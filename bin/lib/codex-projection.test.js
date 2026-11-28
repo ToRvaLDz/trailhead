@@ -67,6 +67,7 @@ ok('codexLayout codexAgentsDir', layout.codexAgentsDir === '/c/agents');
 // --- codexSkillAdapterHeader ---
 const header = codexSkillAdapterHeader();
 ok('codexSkillAdapterHeader has adapter tag', header.includes('<codex_skill_adapter>'));
+ok('codexSkillAdapterHeader §I notes a new skill applies from the next session', header.includes('## I. Skill discovery') && header.includes('applies from the next session') && header.includes('restart Codex'));
 ok('codexSkillAdapterHeader mentions request_user_input', header.includes('request_user_input'));
 ok('codexSkillAdapterHeader §C states request_user_input only works in Plan Mode, a permanent constraint since trailhead runs in Default mode',
   header.includes('only works in **Plan Mode**') && header.includes('Default mode') && header.includes('permanent, known constraint'));
