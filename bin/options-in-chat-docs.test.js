@@ -37,6 +37,9 @@ for (const frag of [
   'the recommendation',
   'structured question tool',
   'with no option text',
+  'the message that carries the question',
+  'an earlier message',
+  'see the table above',
 ]) ok(`rule carries: ${frag}`, rule.includes(frag));
 
 // 3. pointers name the rule without restating it
@@ -51,14 +54,20 @@ pointer('decision Converge', engines.split('\n').find((l) => l.startsWith('2. **
 const relay = grilling.split('\n').find((l) => l.startsWith('   - `question`: relay'));
 pointer('grilling relay of question', relay);
 ok('relay covers a question that only names the options', relay.includes('re-render'));
+ok('relay renders the options in the asking message', relay.includes('the same message that asks the question') && relay.includes('an earlier message'));
 pointer('chart standalone grill', read('trailhead-chart/SKILL.md').split('\n').find((l) => l.startsWith('Run a standalone **Grilling**')));
 const agent = fs.readFileSync(path.join(root, 'agents', 'trailhead-grill.md'), 'utf8');
 const q = agent.split('\n').find((l) => l.startsWith('- `question:`'));
 pointer('trailhead-grill question field', q);
 ok('question field asks label, summary, trade-off', q.includes('label') && q.includes('summary') && q.includes('trade-off'));
+ok('question field puts every option in the question text', q.includes('question text carries every option in full'));
+const choices = read('_shared/choices.md');
+const prose = choices.split('\n').find((l) => l.startsWith('**Prose / conversational call-sites'));
+pointer('choices prose call-site', prose);
+ok('choices prose call-site puts the options in the same message', prose.includes('the options themselves go in that same message'));
 
 // 4. no em-dash
-for (const f of [path.join(skills, '_shared/techniques/grilling.md'), path.join(skills, 'trailhead-work/references/ticket-engines.md'),
+for (const f of [path.join(skills, '_shared/techniques/grilling.md'), path.join(skills, '_shared/choices.md'), path.join(skills, 'trailhead-work/references/ticket-engines.md'),
   path.join(skills, 'trailhead-chart/SKILL.md'), path.join(root, 'agents', 'trailhead-grill.md'), __filename])
   ok(`${path.basename(f)} has no em-dash`, !fs.readFileSync(f, 'utf8').includes(String.fromCharCode(8212)));
 
