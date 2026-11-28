@@ -26,7 +26,7 @@ Chart a new map from a loose idea.
 3. Maps the frontier breadth-first: it enumerates every functional area the destination implies before deep-diving any one. If nothing is foggy (the whole thing fits one session) it says so and asks how to proceed instead of making a map. If earlier maps left parked seeds, todos or ideas, it asks which belong in this one.
 4. Creates the map, runs the first-use repo setup (labels and the label guard), and sets up the `trailhead:conventions` issue through a short brainstorm (`git`, `release`, `isolation`, plus the way of working a newcomer would need). It also creates and pins the dashboard.
 5. Creates the tickets it can specify now, wires the blockers, and fires research tickets in parallel.
-6. Offers the one-time config choice (accept defaults or run `/trailhead:config`), then stops with a next-step block. Charting resolves nothing; it is one session's work.
+6. Looks once for an installable skill that fits the destination (see [Skill discovery](/docs/workflow#skill-discovery)), then offers the one-time config choice (accept defaults or run `/trailhead:config`), then stops with a next-step block. Charting resolves nothing; it is one session's work.
 
 **What it writes**
 

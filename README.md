@@ -92,7 +92,7 @@ See the screen before it's coded, and close a feature only after it was tried th
 <td valign="top">
 
 ### 🛡️ Self-contained, with guardrails
-Nothing else to install: trailhead ships its own engine agents and eleven guardrail hooks, on Claude Code and Codex CLI.
+Nothing else to install: trailhead ships its own engine agents and eleven guardrail hooks, on Claude Code and Codex CLI. It can also suggest an installable skill that fits the work, never installing one without your yes.
 
 </td>
 </tr>

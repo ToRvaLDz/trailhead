@@ -92,7 +92,7 @@ Vedi la schermata prima che venga scritta, e chiudi una funzionalità solo dopo 
 <td valign="top">
 
 ### 🛡️ Self-contained, con le guardie
-Niente altro da installare: trailhead ha i propri agent del motore e undici hook di guardia, su Claude Code e Codex CLI.
+Niente altro da installare: trailhead ha i propri agent del motore e undici hook di guardia, su Claude Code e Codex CLI. Può anche suggerire una skill installabile adatta al lavoro, senza mai installarla senza il tuo sì.
 
 </td>
 </tr>

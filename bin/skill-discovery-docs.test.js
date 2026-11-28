@@ -110,4 +110,20 @@ for (const f of [
   ['bin', 'lib', 'codex-projection.js'],
 ]) ok(`no em-dash in ${f[f.length - 1]}`, !read(...f).includes(EM));
 
+// --- #427 docs: README pair and site pages ---
+const D = ['site', 'src', 'content', 'docs', 'docs'];
+const readme = read('README.md');
+const readmeIt = read('README.it.md');
+ok('README mentions skill suggestions', /suggest an installable skill/.test(readme));
+ok('README.it mentions skill suggestions', /suggerire una skill installabile/.test(readmeIt));
+const cfgSite = read(...D, 'configuration.mdx');
+ok('site configuration has the skills.search row before code_review.rounds',
+  cfgSite.indexOf('| `skills.search` |') !== -1 && cfgSite.indexOf('| `skills.search` |') < cfgSite.indexOf('| `code_review.rounds` |'));
+ok('site guided-setup list names skill discovery', cfgSite.includes('plan review, skill discovery, statusline'));
+const wf = read(...D, 'workflow.md');
+ok('site workflow has a Skill discovery section', wf.includes('### Skill discovery') && wf.includes('`SKILLS` comment'));
+ok('site chart page mentions the skill search', read(...D, 'commands', 'chart.md').includes('/docs/workflow#skill-discovery'));
+for (const f of [['README.md'], ['README.it.md'], [...D, 'configuration.mdx'], [...D, 'workflow.md'], [...D, 'commands', 'chart.md']])
+  ok(`no em-dash in ${f[f.length - 1]}`, !read(...f).includes(EM));
+
 console.log(`skill-discovery-docs.test.js: ${passed} checks passed`);

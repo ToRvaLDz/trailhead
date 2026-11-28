@@ -14,6 +14,10 @@ Every project walks the same loop:
 
 Along the way: capture ideas mid-work without derailing (see [Captures & the whiteboard](/docs/captures)), split a ticket that grew too big, pause/resume across sessions, and let several people work unblocked tickets in parallel (see [Working as a team](/docs/teamwork)).
 
+### Skill discovery
+
+When `skills.search` is `auto` (the default), trailhead looks for an installable skill that fits the work: once when a map is charted, once at the start of a `build` plan, and once for a `bug` after its diagnosis is confirmed. It asks the host's own skill search first, then the `skills` CLI if it is already installed, and offers each match with three choices: install, not now, or never (remembered, never proposed again). The search is advisory and never blocks the work; a skill you install applies from the next session, not the current one. `/trailhead:auto` only searches: it never installs, and records the matches in a `SKILLS` comment on the ticket or map and in the run report.
+
 ## Autonomous run: `auto`
 
 `/trailhead:auto [map]` drains a map (or the whiteboard, or everything) unattended: it takes ticket after ticket, in 1 to 4 parallel slots, and resolves each with the same engine `/trailhead:work` would run, without handing back to you in between. It never starts on its own: you launch every run.
