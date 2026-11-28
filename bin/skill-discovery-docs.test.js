@@ -126,4 +126,8 @@ ok('site chart page mentions the skill search', read(...D, 'commands', 'chart.md
 for (const f of [['README.md'], ['README.it.md'], [...D, 'configuration.mdx'], [...D, 'workflow.md'], [...D, 'commands', 'chart.md']])
   ok(`no em-dash in ${f[f.length - 1]}`, !read(...f).includes(EM));
 
+// The canonical lean offer (effort) names the skill search as skippable, gated on skills.search.
+ok('effort offer lists the skill search', /steps it may offer to skip are the \*\*skill search\*\* \(only under `skills\.search: auto`/.test(ref));
+ok('effort offer drops the skill search under off', ref.includes('or the skill search when `skills.search: off`'));
+
 console.log(`skill-discovery-docs.test.js: ${passed} checks passed`);
