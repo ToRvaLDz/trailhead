@@ -43,6 +43,9 @@ const skillsDir = ['plugins', 'trailhead', 'skills'];
 const proto = read(...skillsDir, '_shared', 'skill-discovery.md');
 for (const needle of [
   'destination plus the area names',
+  "duplicating trailhead's own engine",
+  'bounded by those rules',
+  'adds no judgement of its own',
   "ticket's `## Question`",
   '[{"id","name","description","source"}]',
   'mktemp -d',

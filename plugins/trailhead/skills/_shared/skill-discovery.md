@@ -19,6 +19,8 @@ Run `node <templates>/trailhead-skill-discovery.js sources --repo <project root>
 1. **Host search first** (its own tool). Normalise its results to a JSON array `[{"id","name","description","source"}]`: `id` is the host's own stable identifier of the skill or plugin (the decline key), `source` is its marketplace, repo or link (kept for presentation). Write it to `<dir>/host.json` in a private `mktemp -d` directory, run `filter --repo <project root> --query <q> --file <dir>/host.json`, and remove the directory on every path.
 2. **Then the cli source**: `find --repo <project root> --query <q>`. Its matches carry an `id` of the form `owner/repo@skill` and a `url`.
 
+On both sources the helper drops every skill its overlap rules identify as duplicating trailhead's own engine (planning, ticket tracking, spec-driven workflows, grilling, code review, debugging method, TDD), so the discovery never offers a competitor to the engine it runs inside. The claim is bounded by those rules: a duplicate they do not match passes, and the agent adds no judgement of its own on top.
+
 The query is the destination plus the area names (charting) or the ticket's `## Question` (`build`, `bug`), cut to its keywords: never a secret, never a ticket number. A `skipped` or `error` result, a timeout or zero matches is silent and never blocks.
 
 ## Merge
