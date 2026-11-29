@@ -32,7 +32,11 @@
 //   and applies the same filter as `filter`. Prints {"status":"ok","matches":[...]}, with
 //   "skipped":"<why>" and no matches when nothing could run or the run failed or timed out.
 //   {"status":"off","matches":[]} under off, and nothing runs.
-// filter: the declined + relevance filter over host-search results ([{id,name,description?}]).
+// filter: the declined + overlap + relevance filter over host-search results ([{id,name,description?}]).
+// Overlap (#428): on both `find` and `filter`, a skill the frozen OVERLAP rules identify as
+//   duplicating trailhead's own engine (planning, ticket tracking, spec-driven workflow, grilling,
+//   code review, debugging method, TDD) is dropped before relevance and the limit. Bounded by the
+//   rules: a duplicate whose id, name and description match no rule passes.
 // decline / declined: the decline memory, <project root>/.trailhead/skills-declined.json
 //   ({"declined":[ids]}), canonicalised to the main worktree. A refusal or I/O error prints
 //   {"status":"skipped","message"} (exit 0). A corrupt file reads as empty.
@@ -217,12 +221,67 @@ function parseResults(raw) {
 const stem = (t) => (t.length > 3 && t.endsWith('s') ? t.slice(0, -1) : t);
 const tokens = (text) => new Set(String(text).toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 2 && !STOPWORDS.has(t)).map(stem));
 
-// Declined ids dropped, then only items sharing a meaningful token with the query, ranked by overlap then installs.
+// Skills that duplicate trailhead's own engine, in precedence order (first match wins).
+// Regex rows match a normalised string field; name rows match the skill's own name exactly.
+const rx = (cap, re) => Object.freeze({ cap, re });
+const exact = (cap, names) => Object.freeze({ cap, names: Object.freeze(names) });
+const OVERLAP = Object.freeze([
+  rx('planning', /\b(writing|write|executing|execute|implementation|project|task|sprint) plans?\b/),
+  rx('planning', /\b(project|task|sprint|implementation) planning\b/),
+  rx('planning', /\bplanning with files\b/),
+  rx('tracking', /\b(issue|ticket|task|bug) track(ing|ers?)\b/),
+  rx('tracking', /\bticket (management|workflows?)\b/),
+  rx('tracking', /\bbacklog (management|grooming|groomers?)\b/),
+  rx('tracking', /\bkanban (boards?|workflows?)\b/),
+  rx('tracking', /\b(issue|ticket) manag(er|ers|ement)\b/),
+  rx('workflow', /\bspec driven\b/),
+  rx('workflow', /\bget shit done\b/),
+  rx('workflow', /\bgsd\b/),
+  rx('workflow', /\bdiscuss plan execute\b/),
+  rx('workflow', /\bplan execute verify\b/),
+  rx('grilling', /\bgrill (me|my|the)\b/),
+  rx('grilling', /\bgrilling\b/),
+  rx('grilling', /\bbrainstorm(ing|s)?\b/),
+  rx('code-review', /\bcode reviews?\b/),
+  rx('code-review', /\bcode reviewers?\b/),
+  rx('code-review', /\breview(ing)? (the )?code\b/),
+  rx('code-review', /\b(pr|pull request) reviews?\b/),
+  rx('debugging', /\b(systematic|scientific) debugging\b/),
+  rx('debugging', /\bdebugging (workflows?|methodology|method)\b/),
+  rx('debugging', /\broot cause (analysis|debugging)\b/),
+  rx('debugging', /\bdebug like (an )?experts?\b/),
+  rx('tdd', /\btdd\b/),
+  rx('tdd', /\btest driven( development)?\b/),
+  exact('planning', ['plan', 'plans', 'planning', 'planner']),
+  exact('code-review', ['review', 'reviews', 'reviewer']),
+  exact('debugging', ['debug', 'debugging']),
+  exact('tdd', ['tdd']),
+  exact('grilling', ['brainstorm', 'brainstorming', 'grill', 'grilling']),
+]);
+
+// Lowercase, every run of non [a-z0-9] becomes one space (so `writing-plans` reads as words).
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// The capability of trailhead the skill duplicates, or null. Each string field is matched
+// on its own, never joined, so no phrase can form across two fields.
+function overlapsTrailhead(item) {
+  if (!item) return null;
+  const fields = ['id', 'name', 'description'].map((k) => item[k]).filter((v) => typeof v === 'string').map(norm);
+  const own = typeof item.name === 'string' && item.name ? item.name : typeof item.id === 'string' ? item.id.slice(item.id.indexOf('@') + 1) : '';
+  const ownName = norm(own);
+  for (const rule of OVERLAP) {
+    if (rule.names ? rule.names.includes(ownName) : fields.some((f) => rule.re.test(f))) return rule.cap;
+  }
+  return null;
+}
+
+// Declined ids and skills overlapping trailhead dropped (before relevance and the limit), then only
+// items sharing a meaningful token with the query, ranked by overlap then installs.
 function filterItems(items, query, declined, limit) {
   const want = tokens(query);
   const gone = new Set(declined);
   return items
-    .filter((it) => it && typeof it.id === 'string' && it.id && !gone.has(it.id))
+    .filter((it) => it && typeof it.id === 'string' && it.id && !gone.has(it.id) && !overlapsTrailhead(it))
     .map((it) => {
       const have = tokens([it.id, it.name, it.description].filter((x) => typeof x === 'string').join(' '));
       return { it, overlap: [...want].filter((t) => have.has(t)).length };
@@ -396,7 +455,7 @@ function main(argv, { cwd, stdout, stderr, env, fs: fsMod, npmMajor, graceMs } =
   }
 }
 
-module.exports = { parseArgs, resolveMode, globalConfigPath, detectCli, buildNpxEnv, parseResults, filterItems, stripAnsi, tokens, main };
+module.exports = { parseArgs, resolveMode, globalConfigPath, detectCli, buildNpxEnv, parseResults, filterItems, overlapsTrailhead, OVERLAP, stripAnsi, tokens, main };
 
 if (require.main === module) {
   Promise.resolve(main(process.argv.slice(2), { cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr, env: process.env })).then((code) => process.exit(code));

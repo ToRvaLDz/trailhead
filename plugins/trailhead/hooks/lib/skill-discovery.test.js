@@ -10,7 +10,7 @@ const os = require('os');
 const net = require('net');
 
 const scriptPath = path.resolve(__dirname, '..', '..', 'templates', 'trailhead-skill-discovery.js');
-const { main, parseResults, filterItems, stripAnsi, buildNpxEnv } = require(scriptPath);
+const { main, parseResults, filterItems, overlapsTrailhead, OVERLAP, tokens, stripAnsi, buildNpxEnv } = require(scriptPath);
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -82,6 +82,80 @@ const printScript = (text) => `cat <<'EOF'\n${text}\nEOF`;
     ok('limit caps', filterItems(items, 'github', [], 1).length === 1);
     ok('ties ranked by installs', filterItems(items, 'github', [], 5)[0].name === 'gh-cli');
     ok('declined id dropped', filterItems(items, 'github', [items[1].id], 5).every((x) => x.id !== items[1].id));
+  }
+
+  // --- overlap with trailhead's own engine (#428) -----------------------------------------
+  {
+    // one positive per rule alternative and per exact name: [capability, name, description]
+    const dupRows = [
+      ['planning', 'writing-plans', ''], ['planning', 'write-plan', ''], ['planning', 'executing-plans', ''], ['planning', 'execute-plan', ''],
+      ['planning', 'implementation-plan', ''], ['planning', 'project-plan', ''], ['planning', 'task-plans', ''], ['planning', 'sprint-plan', ''],
+      ['planning', 'project-planning', ''], ['planning', 'task-planning', ''], ['planning', 'sprint-planning', ''], ['planning', 'implementation-planning', ''],
+      ['planning', 'planning-with-files', ''],
+      ['planning', 'plan', ''], ['planning', 'plans', ''], ['planning', 'planning', ''], ['planning', 'planner', ''],
+      ['tracking', 'team-board', 'Issue tracking for teams'], ['tracking', 'ticket-tracker', ''], ['tracking', 'task-trackers', ''], ['tracking', 'bug-tracking', ''],
+      ['tracking', 'ticket-management', ''], ['tracking', 'ticket-workflow', ''], ['tracking', 'backlog-management', ''], ['tracking', 'backlog-grooming', ''],
+      ['tracking', 'backlog-groomer', ''], ['tracking', 'kanban-board', ''], ['tracking', 'kanban-workflows', ''],
+      ['tracking', 'issue-manager', ''], ['tracking', 'ticket-management', ''], ['tracking', 'issue-management', ''],
+      ['workflow', 'spec-driven-development', ''], ['workflow', 'get-shit-done', ''], ['workflow', 'gsd', ''],
+      ['workflow', 'flow', 'Discuss, plan, execute'], ['workflow', 'loop', 'Plan, execute, verify'],
+      ['grilling', 'grill-me', ''], ['grilling', 'grill-my-plan', ''], ['grilling', 'grill-the-design', ''], ['grilling', 'design-grilling', ''],
+      ['grilling', 'brainstorm', ''], ['grilling', 'brainstorming', ''], ['grilling', 'brainstorms', ''], ['grilling', 'grill', ''],
+      ['code-review', 'code_review', ''], ['code-review', 'code-reviews', ''], ['code-review', 'code-reviewer', ''], ['code-review', 'review-code', ''],
+      ['code-review', 'reviewing-the-code', ''], ['code-review', 'pr-review', ''], ['code-review', 'pull-request-reviews', ''],
+      ['code-review', 'review', ''], ['code-review', 'reviews', ''], ['code-review', 'reviewer', ''],
+      ['debugging', 'systematic-debugging', ''], ['debugging', 'scientific-debugging', ''], ['debugging', 'debugging-workflow', ''],
+      ['debugging', 'debugging-methodology', ''], ['debugging', 'debugging-method', ''], ['debugging', 'rca', 'Root cause analysis'],
+      ['debugging', 'root-cause-debugging', ''], ['debugging', 'debug-like-expert', ''], ['debugging', 'debug', ''], ['debugging', 'debugging', ''],
+      ['tdd', 'tdd', ''], ['tdd', 'test-driven', ''], ['tdd', 'test-driven-development', ''],
+    ];
+    const dup = dupRows.map(([cap, name, description]) => [cap, { id: `x/y@${name}`, name, ...(description ? { description } : {}) }]);
+    for (const [cap, item] of dup) {
+      ok(`overlap ${cap}: ${item.name} detected`, overlapsTrailhead(item) === cap);
+      ok(`overlap ${cap}: ${item.name} dropped`, filterItems([{ ...item, description: `${item.description || ''} feature` }], 'feature', [], 5).length === 0);
+    }
+    ok('exact name from the id when no name', overlapsTrailhead({ id: 'x/y@review' }) === 'code-review');
+    const caps = ['planning', 'tracking', 'workflow', 'grilling', 'code-review', 'debugging', 'tdd'];
+    ok('every capability is covered', caps.every((c) => dup.some(([d]) => d === c)));
+    const keep = [
+      { id: 'hashicorp/agent-skills@terraform-plan', name: 'terraform-plan', description: 'Run terraform plan for a feature' },
+      { id: 'github/awesome-copilot@gh-cli', name: 'gh-cli', description: 'GitHub CLI for a feature' },
+      { id: 'github/awesome-copilot@github-issues', name: 'github-issues', description: 'Manage GitHub issues for a feature' },
+      { id: 'x/y@react-native-debugging', name: 'react-native-debugging', description: 'Feature screens in a React Native app' },
+      { id: 'x/y@debug-logging', name: 'debug-logging', description: 'Add debug logging to a feature' },
+      { id: 'x/y@zendesk-tickets', name: 'zendesk-tickets', description: 'Read Zendesk tickets for a feature' },
+      { id: 'x/y@bbq-grill', name: 'bbq-grill', description: 'Grill recipes for a feature' },
+      { id: 'x/y@kanban-api', name: 'kanban-api', description: 'Kanban REST client for a feature' },
+      { id: 'x/y@planner-calendar', name: 'planner-calendar', description: 'Calendar planner for a feature' },
+      { id: 'x/y@debugger', name: 'debugger', description: 'Attach a debugger to a feature' },
+      { id: 'x/y@write', name: 'plans-client', description: 'Feature pricing plans' },
+    ];
+    for (const item of keep) ok(`no overlap: ${item.name} kept`, overlapsTrailhead(item) === null && filterItems([item], 'feature', [], 5).length === 1);
+    const mixed = [dup[0][1], dup[44][1], ...keep];
+    const capped = filterItems(mixed.map((it) => ({ ...it, description: `${it.description || ''} feature` })), 'feature', [], 2);
+    ok('limit counts only kept items', capped.length === 2 && capped.every((x) => overlapsTrailhead(x) === null));
+    ok('the rule table and every rule are frozen', Object.isFrozen(OVERLAP) && OVERLAP.every((r) => Object.isFrozen(r) && (!r.names || Object.isFrozen(r.names))));
+    ok('a non-string description is ignored', overlapsTrailhead({ id: 'a/b@c', name: 'c', description: 42 }) === null);
+
+    // both paths, every capability: only the kept item comes back
+    const kept = { id: 'feature-lab/kit@feature-flags', name: 'feature-flags', description: 'Feature flag toggles' };
+    const all = [...dup.map(([, it]) => ({ ...it, id: `feature-lab/kit@${it.name}` })), kept];
+    const s = sandbox();
+    const hostFile = path.join(s.dir, 'host.json');
+    writeJson(hostFile, all);
+    const hf = await run(['filter', '--repo', s.root, '--query', 'feature', '--file', hostFile], { env: s.env });
+    ok('filter drops every overlapping host result', hf.line.matches.length === 1 && hf.line.matches[0].id === kept.id);
+
+    s.env.PATH = `${s.bin}:${SYS_PATH}`;
+    // the CLI prints no description: only fixtures whose phrase sits in the name go through find
+    const cliSet = all.filter((it) => !it.description || it === kept);
+    ok('find e2e covers every capability', caps.every((c) => dup.some(([d, it]) => d === c && !it.description)));
+    const out = cliSet.map((it, i) => `${it.id} ${i + 1}K installs\n└ https://skills.sh/${i}`).join('\n\n');
+    const parsed = parseResults(out);
+    ok('find e2e: every printed item would pass relevance on its own', parsed.length === cliSet.length && parsed.every((it) => tokens(it.id).has('feature')));
+    fakeBin(s.bin, 'skills', printScript(out));
+    const ff = await run(['find', '--repo', s.root, '--query', 'feature', '--limit', '200'], { env: s.env });
+    ok('find drops every overlapping cli result', ff.line.matches.length === 1 && ff.line.matches[0].id === kept.id);
   }
 
   // --- source detection ----------------------------------------------------------
