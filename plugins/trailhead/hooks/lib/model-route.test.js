@@ -27,18 +27,20 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
   ok('claude: sonnet session, key unset -> dispatch trailhead-grill on opus',
     r.route === 'dispatch' && r.agent === 'trailhead-grill' && r.model === OPUS && r.alias === 'opus');
   ok('claude: strong comes from the current model-defaults entry', TIERS.strong === OPUS);
-  ok('claude: opus session, key unset -> inline', claude({ sessionModel: OPUS }).route === 'inline');
-  ok('claude: sonnet pin in a sonnet session -> inline', claude({ models: { grill: SONNET } }).route === 'inline');
+  ok('claude: opus session, key unset -> dispatch (same model still spawns, keeps the session context lean)', claude({ sessionModel: OPUS }).route === 'dispatch' && claude({ sessionModel: OPUS }).alias === 'opus');
+  ok('claude: sonnet pin in a sonnet session -> dispatch sonnet', claude({ models: { grill: SONNET } }).route === 'dispatch' && claude({ models: { grill: SONNET } }).alias === 'sonnet');
+  const planSame = route({ key: 'plan', host: 'claude', models: { plan: OPUS }, sessionModel: OPUS, subagents: true, tierIds: TIERS });
+  ok('claude: plan pinned to the session model -> dispatch trailhead-plan', planSame.route === 'dispatch' && planSame.agent === 'trailhead-plan' && planSame.alias === 'opus');
   ok('claude: inherit session -> inline', claude({ models: { grill: 'inherit session' } }).route === 'inline');
   for (const unset of [null, '', undefined]) {
     ok(`claude: ${JSON.stringify(unset)} resolves like an unset key`, claude({ models: { grill: unset } }).route === 'dispatch');
   }
   const pinned = claude({ sessionModel: OPUS, models: { grill: 'claude-opus-5' } });
   ok('claude: a different opus version dispatches with the opus alias', pinned.route === 'dispatch' && pinned.alias === 'opus' && pinned.model === 'claude-opus-5');
-  ok('claude: a suffixed opus session + unset key -> inline', claude({ sessionModel: 'claude-opus-5-5[1m]' }).route === 'inline');
+  ok('claude: a suffixed opus session + unset key -> dispatch', claude({ sessionModel: 'claude-opus-5-5[1m]' }).route === 'dispatch');
   const sfx = claude({ sessionModel: 'claude-sonnet-5-5[1m]' });
   ok('claude: a suffixed sonnet session + unset key -> dispatch opus', sfx.route === 'dispatch' && sfx.model === OPUS && sfx.alias === 'opus');
-  ok('claude: a suffixed configured id equals the plain session id', claude({ sessionModel: SONNET, models: { grill: `${SONNET}[1m]` } }).route === 'inline');
+  ok('claude: a suffixed configured id is stripped to the plain id', claude({ sessionModel: SONNET, models: { grill: `${SONNET}[1m]` } }).model === SONNET);
   ok('claude: no subagents, suffixed session already on the model -> no suggestion', !claude({ subagents: false, sessionModel: 'claude-opus-5-5[1m]' }).suggest);
   const unk = claude({ models: { grill: 'my-custom-model' } });
   ok('claude: an unknown id that differs from the session -> inline with warning', unk.route === 'inline' && unk.warning === 'unknown-id');
@@ -67,7 +69,7 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
     g.route === 'dispatch' && g.agent === 'trailhead-grill' && g.model === SONNET && g.alias === 'sonnet');
   const bal = claude({ sessionModel: SONNET, models: {} });
   ok('grill unset + plan unset in a sonnet session -> dispatch opus (plan Balanced default)', bal.route === 'dispatch' && bal.model === OPUS && bal.alias === 'opus');
-  ok('grill unset + plan equal to the session -> inline', claude({ sessionModel: SONNET, models: { plan: SONNET } }).route === 'inline');
+  ok('grill unset + plan equal to the session -> dispatch', claude({ sessionModel: SONNET, models: { plan: SONNET } }).route === 'dispatch');
   const own = claude({ sessionModel: OPUS, models: { plan: SONNET, grill: 'claude-haiku-5-5' } });
   ok('grill set overrides plan', own.route === 'dispatch' && own.model === 'claude-haiku-5-5');
   ok('plan inherit session + grill unset -> inline', claude({ models: { plan: 'inherit session' } }).route === 'inline');
@@ -78,7 +80,7 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
   const old = { plan: SONNET, execute: SONNET, research: SONNET, review: SONNET, debug: SONNET, verify: SONNET, 'codebase-map': 'claude-haiku-5-5' };
   const legacy = claude({ sessionModel: OPUS, models: old });
   ok('a config with the seven old keys and no grill grills on the plan id', legacy.route === 'dispatch' && legacy.model === SONNET);
-  ok('other keys do not follow plan', route({ key: 'research', host: 'claude', models: { plan: SONNET }, sessionModel: SONNET, subagents: true, tierIds: TIERS }).route === 'inline');
+  ok('other keys do not follow plan', route({ key: 'research', host: 'claude', models: { plan: 'claude-haiku-5-5' }, sessionModel: OPUS, subagents: true, tierIds: TIERS }).model === TIERS.standard);
   const noSub = claude({ sessionModel: OPUS, subagents: false, models: { plan: SONNET } });
   ok('no subagents: suggests the plan id', noSub.route === 'inline' && noSub.suggest === SONNET);
 }

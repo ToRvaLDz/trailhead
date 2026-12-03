@@ -99,9 +99,11 @@ function routeClaude({ key, models, sessionModel, subagents, tierIds }) {
   if (subagents === false) {
     return result({ model: id, suggest: sameAsSession ? null : id });
   }
-  if (sameAsSession) return result({ model: id });
+  // Stesso modello della sessione: si fa comunque dispatch, cosi' letture e
+  // output dello step restano fuori dal contesto principale (che ogni turno
+  // successivo rilegge). Solo `inherit session` resta inline per scelta.
   const alias = familyAlias(id);
-  if (!alias) return result({ model: id, warning: 'unknown-id' });
+  if (!alias) return result({ model: id, warning: sameAsSession ? null : 'unknown-id' });
   return result({ route: 'dispatch', agent: AGENT_OF.claude[key], model: id, alias });
 }
 

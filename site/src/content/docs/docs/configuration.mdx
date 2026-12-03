@@ -62,7 +62,7 @@ The statusline step offers to install trailhead's Claude Code status bar: one li
 
 ## Models
 
-Each key runs its activity as a subagent on the model you name, so the whole per-activity split applies within a single work session, whatever model that session runs on. Every engine step goes through the same router: a key that resolves to the session model (or is set to `inherit session`) runs inline in the session instead of spawning a subagent, and an unset key resolves to its Balanced default first, never silently to the session model.
+Each key runs its activity as a subagent on the model you name, so the whole per-activity split applies within a single work session, whatever model that session runs on. Every engine step goes through the same router: a key set to `inherit session` runs inline in the session instead of spawning a subagent; a key that resolves to the session model still spawns one on Claude Code, so the step's reads don't bloat the main conversation, and an unset key resolves to its Balanced default first, never silently to the session model.
 
 - `plan` and `execute` are the build/bug engine's steps. Execute is a subagent too, and it commits to `main`.
 - `research`, `review`, `debug`, `verify` (the goal-backward Verify check), and `codebase-map` (the codebase-map reader fan-out) each run on their own key.
