@@ -82,7 +82,7 @@ for (const key of ['ref', 'mdx']) {
 
 // F: niente em-dash
 for (const [k, t] of [...Object.entries(text), ['test', fs.readFileSync(__filename, 'utf8')]]) {
-  ok(`F: no em-dash in ${k}`, !t.includes('—'));
+  ok(`F: no em-dash in ${k}`, !t.includes(String.fromCharCode(0x2014)));
 }
 
 console.log(`advisor-docs.test.js: ${passed} checks passed`);
