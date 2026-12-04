@@ -37,6 +37,8 @@ function isGitCommitStatement(text) {
     const name = basename(unq(toks[0]));
     if (!isWrapper(name)) break;
     const r = skipWrapperFlags(toks, 0, { norm: unq, name, assign: ASSIGN, tokenize: (payload) => tokenize(unq(payload)), lookup: true });
+    // xargs con stringa di sostituzione (-I/-i/--replace): il vero messaggio arriva da stdin, fail open
+    if (name === 'xargs' && toks.slice(1, r.next).some((t) => /^(-[Ii]|--replace)/.test(unq(t)))) return false;
     toks = r.toks.slice(r.next);                                                                  // `command -v` svuota
   }
   if (!toks.length || basename(unq(toks[0])) !== 'git') return false;                            // il binario git
@@ -69,6 +71,9 @@ function gitCommitStatements(cmd) {
 const UNEXPANDABLE = /(?:^|[^\\])(?:\\\\)*(?:\$\(|`)/;
 
 function extractMessage(cmd) {
+  // Un valore che inizia con un apice con backslash (`\"feat…`, es. dentro `env -S "…"`) ha
+  // il quoting vero un livello più in profondità di quanto questa regex veda: fail open.
+  if (/(?:^|\s)(?:-m|--message)(?:=|\s+)\\["']/.test(cmd)) return null;
   // -m "…" / -m '…' / -m token / --message=…
   let m = cmd.match(/(?:^|\s)(?:-m|--message)(?:=|\s+)(["'])([\s\S]*?)\1/);
   if (m) return (m[1] === '"' && UNEXPANDABLE.test(m[2])) ? null : m[2];

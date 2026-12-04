@@ -177,6 +177,11 @@ ok('#378 no commit statement, Co-Authored-By text is allowed', isAllow(runHook('
 ok('#378 a heredoc -m behind && stays allowed', isAllow(runHook('git add . && git commit -m "$(cat <<\'EOF\'\nfeat: something valid\nEOF\n)"')));
 ok('#378 a separator inside the message does not split it', isAllow(runHook('git add . && git commit -m "feat: a && b ; c"')));
 
+ok('#378 env -S with an escaped-quote payload (good subject) fails open', isAllow(runHook('env -S "git commit -m \\"feat: ok subject\\""')));
+ok('#378 env -S with an escaped-quote payload (bad subject) fails open by design', isAllow(runHook('env -S "git commit -m \\"bad subject\\""')));
+ok('#378 xargs -I replacement message fails open', isAllow(runHook('printf "feat: x" | xargs -I{} git commit -m "{}"')));
+ok('#378 xargs --replace message fails open', isAllow(runHook('printf "feat: x" | xargs --replace git commit -m "{}"')));
+
 // Fuori scopo per scelta: forme che il guard non vede e lascia passare.
 ok('#378 bash -c stays allowed', isAllow(runHook('bash -c "git commit -m \'bad subject\'"')));
 ok('#378 sh -c stays allowed', isAllow(runHook('sh -c "git commit -m \'bad subject\'"')));
