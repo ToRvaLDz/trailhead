@@ -2,6 +2,26 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.21.0 (2026-12-04)
+
+### Why
+trailhead now looks outside itself: it can suggest an existing agent skill when a map or a change needs one, and it shows how to pair a cheaper model with a stronger advisor. Steps pinned to the session model run in their own agent, which keeps the main context and its cost down.
+
+### Added
+- **Skill discovery (#426, #427, #428).** While charting and planning a build or bug, trailhead looks for an installable agent skill that fits the work: the host's built-in skill search first, then a `skills` CLI only if it is already installed (trailhead never installs one). A match is offered and installed only on a yes; a declined one is not proposed again (`.trailhead/skills-declined.json`), and a failed search never blocks the work. Skills that duplicate the engine (planning, ticket tracking, grilling, code review, debugging, TDD) are never suggested. On by default; `skills.search: off` turns it off, also from a new guided-setup step.
+- **Advisor pairing (#379).** The executor, fix and debug agents consult an available advisor after two failed attempts at the same step and before their report, and carry on unchanged without one. The Models step and the site recommend `execute` on Sonnet with a Fable advisor, and explain that the advisor is session-wide, so it should be stronger than every step model: Fable, not Opus. Claude Code only.
+- **New to Git and GitHub (#389).** Getting started explains repo, issue and commit in trailhead's terms and walks from a new account to a passing `gh auth status`.
+
+### Changed
+- **A step pinned to the session model runs in its own agent.** A `models.*` key that resolved to the session model used to run inline, so the planner's reads stayed in the main context and every later turn paid for them again. On Claude Code such a step now spawns its agent; only `inherit session` runs inline.
+- **Gemini CLI removed from plan review.** Google replaced Gemini CLI with Antigravity CLI (`agy`), which stays in the roster. A `plan_review` list still naming `gemini` reports it as unknown.
+
+### Fixed
+- **Grilling options in full (#425).** The message that asks the question now carries every option in full, so a host that shows only the closing message (Claude Code desktop) never leaves you with labels alone.
+
+### Docs
+- **Installer from a checkout (#407).** CONTRIBUTING explains how to run the installer from inside a trailhead checkout.
+
 ## 0.20.0 (2026-11-27)
 
 ### Why
