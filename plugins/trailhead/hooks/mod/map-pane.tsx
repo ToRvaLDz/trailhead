@@ -1223,7 +1223,7 @@ export function registerMapPane(on: On) {
 
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     const result = await next(e)
-    // The band's hook marks the turn over; the timer runs after the chain, and releases a held press.
+    // The band's hook marks the turn over; the timer releases a held press, and may fire before the reads below finish.
     // Scheduled before the awaited reads below: a plugin reload landing during them cancels the pending waits.
     // The release does not wait for them, but the send does (`turnEndSync`, awaited in dispatch before the pin is read).
     if (e.agentId === undefined) {

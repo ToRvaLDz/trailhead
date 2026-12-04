@@ -2474,6 +2474,26 @@ for (const surface of SURFACES) {
     expect(await ui.find({ key: 'work-209' })).toBeDefined()
   })
 
+  test(`a held press is sent only once the turn-end pin sync is done [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    await startMainTurn($)
+    await ui.press({ key: 'work-209' })
+    await settle(r)
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(resolve => (release = resolve))
+    r.beforeMarkerRead = () => gate
+    const ended = completeTurn($)
+    await settle(r)
+    // The release timer already ran, but the send waits for the sync that is still reading.
+    expect(r.runs).toEqual([])
+    release()
+    await ended
+    await settle(r)
+    expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '209' }])
+  })
+
   test(`a press mid-claim in this module is not dropped as a left-over queued row [${surface}]`, async ($, on) => {
     const r = rig(on, $)
     await $.session.start(START)
