@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { checkoutArg, fsRootOf, isAbsoluteRoot, isPinCheckout, isSamePin, nextPin, parentOf, pinOf, pinPath, remoteId, repoFromGit } from '../hooks/mod/repo-pin'
+import { checkoutArg, fsRootOf, isAbsoluteRoot, isPinCheckout, isSamePin, nextPin, parentOf, pinOf, pinPath, remoteId, repoFromGit, sameRoot } from '../hooks/mod/repo-pin'
 
 const repo = (remote: string | null, root = '/repo') => ({ root, remote })
 const GH = { host: 'github.com', slug: 'o/r' }
@@ -160,4 +160,35 @@ test('checkoutArg carries host and a nested slug in the repo part', () => {
 test('checkoutArg carries a dotless host in the repo part', () => {
   const arg = checkoutArg({ root: '/w/p', host: 'gitea', slug: 'owner/name' })
   expect(fromBase64url(arg.split('.')[1])).toBe('gitea/owner/name')
+})
+
+test('sameRoot folds separators, trailing separators and the drive-letter case, nothing else', () => {
+  expect(sameRoot('C:\\x', 'C:/x')).toBe(true)
+  expect(sameRoot('c:/x', 'C:/x')).toBe(true)
+  expect(sameRoot('\\\\server\\x', '//server/x')).toBe(true)
+  expect(sameRoot('/', '/')).toBe(true)
+  expect(sameRoot('C:/', 'C:\\')).toBe(true)
+  expect(sameRoot('/a', '/a/')).toBe(true)
+  expect(sameRoot('C:\\x\\', 'C:/x')).toBe(true)
+  expect(sameRoot('/a', '/A')).toBe(false)
+  expect(sameRoot('/a', '/ab')).toBe(false)
+  expect(sameRoot('C:/x', 'C:/X')).toBe(false)
+  expect(sameRoot('/', '//')).toBe(true)
+  expect(sameRoot('C:/', 'C:/x')).toBe(false)
+})
+
+test('isSamePin and isPinCheckout read one Windows checkout as one root whatever the separators', () => {
+  const pin = { root: 'C:\\x', ...GH }
+  expect(isSamePin(pin, { root: 'C:/x', ...GH })).toBe(true)
+  expect(isSamePin(pin, { root: 'c:/x', ...GH })).toBe(true)
+  expect(isSamePin(pin, { root: 'C:/x', host: 'github.com', slug: 'o/other' })).toBe(false)
+  expect(isSamePin({ root: '/a', ...GH }, { root: '/A', ...GH })).toBe(false)
+  expect(isPinCheckout(pin, repo('git@github.com:o/r.git', 'C:\\x'), 'C:/x')).toBe(true)
+  expect(isPinCheckout(pin, repo('git@github.com:o/r.git', 'C:\\x'), 'C:/y')).toBe(false)
+})
+
+test('nextPin keeps the current pin when the checkout only differs by separators', () => {
+  const current = { root: 'C:\\x', ...GH }
+  expect(nextPin(current, repo('git@github.com:o/r.git', 'C:\\x'), 'C:/x')).toBe(current)
+  expect(nextPin(current, repo('git@github.com:o/r.git', 'C:\\x'), 'C:/y')).toEqual({ root: 'C:/y', ...GH })
 })

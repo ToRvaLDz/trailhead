@@ -34,7 +34,7 @@ export const pinOf = (repo: RepoRead | null, toplevel: string | null = null): Re
 // What makes two pins the same repo (the root can differ between checkouts of it).
 export const pinKey = (pin: RepoPin): string => `${pin.host}/${pin.slug}`
 export const isSamePin = (a: RepoPin | null, b: RepoPin | null): boolean =>
-  a === null || b === null ? a === b : a.root === b.root && pinKey(a) === pinKey(b)
+  a === null || b === null ? a === b : sameRoot(a.root, b.root) && pinKey(a) === pinKey(b)
 
 // Whether the checkout the session is in (what `session.repo()` and its toplevel read) is the pinned one.
 export const isPinCheckout = (pin: RepoPin | null, repo: RepoRead | null, toplevel: string | null): boolean =>
@@ -67,6 +67,19 @@ export const pinPath = (pin: RepoPin, relative: string): string => `${pin.root.r
 // `C:p` or a rooted-on-current-drive `\p` is not: it depends on where the process stands.
 const ABSOLUTE_ROOT = /^(?:\/|\\\\|[A-Za-z]:[\\/])/
 export const isAbsoluteRoot = (path: string): boolean => ABSOLUTE_ROOT.test(path)
+
+// A root in one comparable form: every `\` as `/`, trailing separators dropped (a bare root `/` or `C:/` keeps
+// its one), the drive letter upper-cased. The rest of the case stays: POSIX paths differ by case. For comparing
+// only; a stored root is never rewritten (the verb decodes it as it is).
+const comparableRoot = (path: string): string => {
+  const slashed = path.replace(/\\/g, '/')
+  const trimmed = slashed.replace(/\/+$/, '')
+  const root = trimmed === '' ? (slashed === '' ? '' : '/') : /^[A-Za-z]:$/.test(trimmed) ? `${trimmed}/` : trimmed
+  return /^[A-Za-z]:/.test(root) ? root.charAt(0).toUpperCase() + root.slice(1) : root
+}
+
+// Whether two roots name the same checkout, whatever the separators, trailing separators or drive-letter case.
+export const sameRoot = (a: string, b: string): boolean => comparableRoot(a) === comparableRoot(b)
 
 // The filesystem root a path lives under, for a probe that must not spawn inside the path itself: its drive
 // (`C:/`) on Windows, `/` elsewhere.
@@ -204,13 +217,13 @@ async function liveCheckout($: EngineInterface, pin: RepoPin): Promise<string | 
   const seeds: string[] = []
   try {
     const host = await $.session.repo()
-    if (host !== null && host.root !== pin.root) seeds.push(host.root)
+    if (host !== null && !sameRoot(host.root, pin.root)) seeds.push(host.root)
   } catch {
     // The host read failed: the neighbours still answer.
   }
   seeds.push(...(await siblingsOf($, parentOf(pin.root))))
   for (const seed of seeds) {
-    if (seed === pin.root || !(await exists($, seed))) continue
+    if (sameRoot(seed, pin.root) || !(await exists($, seed))) continue
     const top = await checkoutOf($, seed, key)
     if (top === null) continue
     // The seed's own worktree list names the main tree first, then the others.
@@ -223,7 +236,7 @@ async function liveCheckout($: EngineInterface, pin: RepoPin): Promise<string | 
     })()
     const paths = listed !== null && listed.exitCode === 0 ? parseWorktreeBranches(listed.stdout).map(w => w.path) : []
     for (const path of [...paths, top]) {
-      if (path === pin.root || !(await exists($, path))) continue
+      if (sameRoot(path, pin.root) || !(await exists($, path))) continue
       const checkout = path === top ? top : await checkoutOf($, path, key)
       if (checkout !== null) return checkout
     }

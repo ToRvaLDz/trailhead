@@ -50,7 +50,7 @@ import {
 } from './map-pane-view'
 import { elsewhereInProgress, myTicketsFromRows, parseLogin, scopeLine } from './my-tickets'
 import { parseUpdateCheck, updateCachePath, updateLabel, updateNote } from './update-view'
-import { checkoutArg, currentRepo, isPinCheckout, isSamePin, pinKey, pinPath, refreshPin, toplevelOf } from './repo-pin'
+import { checkoutArg, currentRepo, isPinCheckout, isSamePin, pinKey, pinPath, refreshPin, sameRoot, toplevelOf } from './repo-pin'
 import { gitCmd, scrubbedArgv } from './git-env-probe'
 import { stripHeredocBodies } from './heredoc'
 import { notePressTitle } from './press-title'
@@ -691,7 +691,7 @@ async function placeOf($: Dollar): Promise<{ pin: RepoPin; where: 'in' | 'out' }
 async function isCheckoutRoot($: Dollar, root: string): Promise<boolean> {
   try {
     const out = await $.process.run(await gitCmd($, ['rev-parse', '--show-toplevel']), { cwd: root, timeoutMs: 5_000 })
-    return out.exitCode === 0 && out.stdout.trim() === root
+    return out.exitCode === 0 && sameRoot(out.stdout.trim(), root)
   } catch {
     return false
   }

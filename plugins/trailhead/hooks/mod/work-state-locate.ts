@@ -4,6 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { gitCmd } from './git-env-probe'
+import { sameRoot } from './repo-pin'
 import { isMissing, parseWorkState } from './work-state-view'
 import { MAX_FAILURES, parseWorktreeBranches } from './worktree-porcelain'
 
@@ -72,7 +73,7 @@ export const noteFound = (found: { key: string; root: string } | null): void => 
 }
 // Whether the state was last found in this repo, in a checkout other than the pinned one.
 export const wasFoundElsewhere = (key: string, pinned: string): boolean =>
-  lastFound !== null && lastFound.key === key && trim(lastFound.root) !== trim(pinned)
+  lastFound !== null && lastFound.key === key && !sameRoot(lastFound.root, pinned)
 
 // A scan that found nothing is not repeated for NO_STATE_MS, per repo and session. Time comes from the
 // engine clock; without one nothing is kept.
@@ -166,7 +167,7 @@ export async function locateOwnState($: EngineInterface, pin: { key: string; roo
   const memo = `${pin.key}|${session}`
   try {
     // The remembered checkout of this repo is read first and alone, so a steady state costs no process.
-    const first = lastFound !== null && lastFound.key === pin.key && trim(lastFound.root) !== trim(pin.root) ? lastFound.root : null
+    const first = lastFound !== null && lastFound.key === pin.key && !sameRoot(lastFound.root, pin.root) ? lastFound.root : null
     const fast = first === null ? null : await readAt($, first)
     if (first !== null && typeof fast === 'string' && isOwnState(fast, session)) {
       failures.delete(memo)
