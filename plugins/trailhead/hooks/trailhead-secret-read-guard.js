@@ -348,6 +348,18 @@ const JQ_OUT_SEP_RE = /^(?:\d*|&)>(?:>|&)?\|?$/; //     >  >>  >|  2>  &>  &>>  
 const JQ_OUT_GLUED_RE = /^(?:\d*|&)>>?\|?./; //         >file  2>/dev/null  &>f  2>>f
 const JQ_FALLBACK = Symbol('jq-fallback'); // unknown form: go back to the generic walk
 
+// #377: redirect di input `<file`, `N<file`, `<>file`, `N<>file` (glued o col target nel token
+// successivo). Esclude heredoc/here-string (`<<`, `N<<`) e duplicazione fd (`<&3`, `N<&-`).
+// Ritorna { target } (stringa vuota: il target e' il token successivo) o null.
+const INPUT_REDIRECT_RE = /^\d*<>?/;
+function parseInputRedirect(t) {
+  const m = INPUT_REDIRECT_RE.exec(t);
+  if (!m) return null;
+  const target = t.slice(m[0].length);
+  if (target.startsWith('<') || target.startsWith('&')) return null;
+  return { target };
+}
+
 // Short cluster (`-rn`, `-nf`, `-L/tmp`): updates the state; returns null if a letter is
 // unknown, otherwise how many extra tokens it consumes (0 or 1, for `-L dir`).
 function jqShortCluster(t, st) {
@@ -368,10 +380,11 @@ function scanJqArgs(args, ex) {
   for (let i = 0; i < args.length; i++) {
     const t = stripTrailingPunct(args[i]);
     if (!t) continue;
-    // `<` redirect: target read by the shell, exemptable as in the generic walk
-    if (t.startsWith('<') && !t.startsWith('<<')) {
-      const target = t.length > 1 ? t.slice(1) : stripTrailingPunct(args[i + 1] || '');
-      if (t.length === 1) i++;
+    // `<` redirect (anche `N<`, `<>`, #377): target read by the shell, exemptable as in the generic walk
+    const redir = parseInputRedirect(t);
+    if (redir) {
+      const target = redir.target || stripTrailingPunct(args[i + 1] || '');
+      if (!redir.target) i++;
       if (target && isSecretPathArg(target) && !exemptAllows(ex, target, true)) return target;
       continue;
     }
@@ -432,11 +445,13 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex) {
     const t = stripTrailingPunct(tokens[i]);
     if (!t) continue;
 
-    // `<` redirect: glued (`<.secrets`) or separate-token (`< .secrets`).
+    // `<` redirect: glued (`<.secrets`) or separate-token (`< .secrets`),
+    // also fd-prefixed or read-write (`3<.secrets`, `<>.secrets`, #377).
     // Never confuse with a heredoc `<<TAG` (already stripped out by
-    // splitStatements upstream, but be defensive).
-    if (t.startsWith('<') && !t.startsWith('<<')) {
-      const glued = t.slice(1);
+    // splitStatements upstream, but be defensive) or an fd dup (`<&3`).
+    const redir = parseInputRedirect(t);
+    if (redir) {
+      const glued = redir.target;
       if (glued) {
         if (isSecretPathArg(glued) && !exemptAllows(ex, glued, true)) return glued;
         continue;

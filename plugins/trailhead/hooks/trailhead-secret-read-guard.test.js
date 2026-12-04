@@ -734,4 +734,18 @@ ok('#381 hook allows jq program named .env', runHook('Bash', { command: "jq '.en
 ok('#381 hook denies jq input file .env', runHook('Bash', { command: 'jq . .env' }).code === 2);
 ok('#381 hook denies jq --rawfile .env', runHook('Bash', { command: "jq --rawfile x .env -n '$x'" }).code === 2);
 
+// #377: input redirect con fd esplicito (`N<file`) o in lettura-scrittura (`<>file`, `N<>file`)
+for (const command of [
+  'cat 0<.env', 'cat 3<.env', 'exec 3<.env', 'cat 3<>.env', 'cat <>.env', 'cat 10<.env',
+  'true 3<.env', 'while read l; do :; done 3<.env', 'exec 3<> .env', 'cat <> .env',
+  'jq . 0<.env', 'jq . <>.env', 'jq . 3<>.env',
+]) {
+  ok(`#377 deny (fd-prefixed input redirect): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+for (const command of ['cat 0<&3', 'cat <&3', 'exec 3<&-', 'cat 3<README.md', 'cat <>out.txt', 'jq . 0<data.json']) {
+  ok(`#377 allow (fd redirect, no secret): ${command}`, !detectSecretRead('Bash', { command }));
+}
+ok('#377 hook denies cat 0<.env', runHook('Bash', { command: 'cat 0<.env' }).code === 2);
+ok('#377 hook denies cat 3<.env', runHook('Bash', { command: 'cat 3<.env' }).code === 2);
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);
