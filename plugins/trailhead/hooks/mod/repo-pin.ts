@@ -251,7 +251,7 @@ async function liveCheckout($: EngineInterface, pin: RepoPin): Promise<string | 
 const RELOCATE_RETRY_MS = 60_000
 const missed = new Map<string, number>()
 const relocated = new Map<string, string>()
-const relocationKey = (pin: RepoPin): string => `${pinKey(pin)}|${pin.root}`
+const relocationKey = (pin: RepoPin): string => `${pinKey(pin)}|${comparableRoot(pin.root)}`
 
 export async function livePin($: EngineInterface, pin: RepoPin): Promise<RepoPin> {
   if (await exists($, pin.root)) return pin

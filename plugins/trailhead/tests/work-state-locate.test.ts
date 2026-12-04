@@ -35,6 +35,13 @@ test('candidates drops the pinned root and duplicates, worktrees before siblings
   expect(candidates('/repo/', ['/repo'], [])).toEqual([])
 })
 
+test('candidates reads one Windows checkout as one path whatever the separators', () => {
+  expect(candidates('C:\\x', ['C:/x', 'C:/y'], [])).toEqual(['C:/y'])
+  expect(candidates('c:/x', ['C:\\x'], [])).toEqual([])
+  expect(candidates('C:/x', ['C:/y', 'C:\\y\\'], ['C:/y'])).toEqual(['C:/y'])
+  expect(candidates('/a', ['/A', '/a/b'], [])).toEqual(['/A', '/a/b'])
+})
+
 test('only a state naming this session is adopted', () => {
   expect(isOwnState(state('A'), 'A')).toBe(true)
   expect(isOwnState(state('B'), 'A')).toBe(false)

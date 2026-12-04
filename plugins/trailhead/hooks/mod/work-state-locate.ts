@@ -47,7 +47,7 @@ export const siblingClones = (mainRoot: string, names: readonly string[], bases:
 // The pinned root is the own read, which already missed; no path twice.
 export const candidates = (pinned: string, worktrees: readonly string[], siblings: readonly string[]): string[] => {
   const all = [...worktrees, ...siblings].map(trim)
-  return all.filter((path, i) => path !== trim(pinned) && all.indexOf(path) === i)
+  return all.filter((path, i) => !sameRoot(path, pinned) && all.findIndex(other => sameRoot(other, path)) === i)
 }
 
 // A state is this session's only when it names the session: a state with no session, or another's, is not adopted.
