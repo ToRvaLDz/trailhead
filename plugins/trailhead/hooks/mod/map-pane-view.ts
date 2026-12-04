@@ -551,6 +551,19 @@ const asideWidth = (a: RowAside | null): number =>
 // same slot with the sentinel claim 0 (no ticket has it) and carries the version it was offered.
 export type HeldPress = { id: number; verb: 'work' | 'resume'; number: number } | { id: number; verb: 'update'; number: 0; latest: string }
 
+// A held press as host state keeps it, with the module load that owns it (see the `heldPress` atom).
+export type HeldRecord = { load: string; id: number; verb: 'work' | 'resume' | 'update'; number: number; latest?: string }
+
+export const recordOf = (press: HeldPress, load: string): HeldRecord =>
+  press.verb === 'update' ? { load, id: press.id, verb: 'update', number: 0, latest: press.latest } : { load, id: press.id, verb: press.verb, number: press.number }
+
+// The press a record describes, under a fresh id; null when it cannot be rebuilt (a field of the wrong shape).
+export const pressOfRecord = (record: HeldRecord, id: number): HeldPress | null => {
+  if (record.verb === 'update') return record.number === 0 && typeof record.latest === 'string' ? { id, verb: 'update', number: 0, latest: record.latest } : null
+  if (record.verb !== 'work' && record.verb !== 'resume') return null
+  return Number.isInteger(record.number) && record.number > 0 ? { id, verb: record.verb, number: record.number } : null
+}
+
 // What one row draws, cut to the pane width: mark column, `#n title`, type, right-hand part.
 export const rowLayout = (t: PaneTicket, ctx: RowContext): RowLayout => {
   const mark = ctx.isInPlay ? MARK : ctx.hasMarkColumn ? MARK_PAD : null

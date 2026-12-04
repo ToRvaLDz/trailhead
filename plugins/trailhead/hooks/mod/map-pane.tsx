@@ -16,6 +16,7 @@ import {
   footerStatus,
   groupTickets,
   type HeldPress,
+  type HeldRecord,
   headingRoom,
   HISTORY_LIMIT,
   isTimerLate,
@@ -37,7 +38,9 @@ import {
   parseOpenTotal,
   parseTickets,
   parseUatParents,
+  pressOfRecord,
   rasterCells,
+  recordOf,
   refreshDecision,
   rowLayout,
   sparkline,
@@ -155,6 +158,9 @@ export const pendingWork = atom({ plugin: 'trailhead', key: 'pendingWork' } as c
 // Whether that press waits for the running turn to end (cancellable) or was sent to the host.
 export const pendingPhase = atom({ plugin: 'trailhead', key: 'pendingPhase' } as const, null as 'queued' | 'starting' | null)
 // The newer version the update-check cache reports (#400), re-read on every refresh; null: no button.
+// The held press itself, with the load that owns it: a module reload keeps host state, and the module variable
+// `held` is a cache of this. Every way out of the queue (release, cancel, adoption) goes through a compare-and-set on it.
+export const heldPress = atom({ plugin: 'trailhead', key: 'heldPress' } as const, null as HeldRecord | null)
 export const updateAvailable = atom({ plugin: 'trailhead', key: 'updateAvailable' } as const, null as { latest: string } | null)
 // The version whose update was asked for: from then on the row says a reload or restart is needed, whatever the cache says.
 // Atoms outlive a mod reload, so the value carries the id of the module load that wrote it: another load's is no note (#400).
@@ -166,6 +172,7 @@ const sentBy = (value: { latest: string; load: string } | null | undefined): str
 // hand, the close button). An unasked open that stays undrawn does not set it; never auto-opened after it is set.
 export const paneAutoOpened = atom({ plugin: 'trailhead', key: 'paneAutoOpened' } as const, false)
 const PENDING = { plugin: 'trailhead', key: 'pendingWork' } as const
+const HELD = { plugin: 'trailhead', key: 'heldPress' } as const
 const WORK_COMMAND = 'trailhead:work'
 const RESUME_COMMAND = 'trailhead:resume'
 const UPDATE_COMMAND = 'trailhead:update'
@@ -729,10 +736,14 @@ async function startUpdate($: Dollar) {
 // With the claim taken: hold the press while a turn runs, else send it.
 async function holdOrSend($: Dollar, press: HeldPress) {
   const { verb, number } = press
+  let isStored = false
   claiming = { number, isCancelled: false }
   try {
     // A press that needs no hold is never shown queued: no turn running, no cancel button.
     if (isMainTurnRunning()) {
+      // The press is stored before the row reads queued, so a queued row always has a press behind it.
+      await storeHeld($, press)
+      isStored = true
       await update($, pendingPhase, () => 'queued')
       // A cancel landed during that write: nothing was sent, so dropping the press is the whole cancel.
       if (claiming.isCancelled) return dropPending($)
@@ -748,11 +759,31 @@ async function holdOrSend($: Dollar, press: HeldPress) {
   } finally {
     claiming = null
   }
-  await dispatch($, press)
+  await dispatch($, press, isStored)
 }
 
 // The toast box is narrow and already names the plugin: the text stays a few words.
 const refuse = ($: Dollar, number: number, refusal: string) => $.ui.toast(`#${number} not started: ${refusal}`)
+
+// The press goes to host state before its row reads queued; the write needs no version, as the pendingWork claim
+// already keeps every other press out.
+async function storeHeld($: Dollar, press: HeldPress) {
+  await $.state.set(HELD, recordOf(press, LOAD_ID))
+}
+
+// The one ownership token of a held press: a compare-and-set on the stored record, so exactly one party wins.
+// `own` takes the press away from this load (release, cancel), `foreign` takes it over from another load
+// (adoption: the record then names this load), `any` clears it whoever owns it. Null: nothing there, not that
+// owner's, or the version moved on (another party won).
+type HeldOwner = 'own' | 'foreign' | 'any'
+async function claimHeld($: Dollar, owner: HeldOwner): Promise<HeldRecord | null> {
+  const { value, version } = await $.state.get(HELD)
+  if (value == null) return null
+  const isOwn = value.load === LOAD_ID
+  if ((owner === 'own' && !isOwn) || (owner === 'foreign' && isOwn)) return null
+  const next = owner === 'foreign' ? { ...value, load: LOAD_ID } : null
+  return (await $.state.set(HELD, next, { ifVersion: version })).isSet ? value : null
+}
 
 // The pending marks go phase first, the claim last: until pendingWork is clear no new press can take the slot,
 // so a new press never has its phase erased by the old one's cleanup.
@@ -761,6 +792,8 @@ let dropping = 0
 async function dropPending($: Dollar) {
   dropping += 1
   try {
+    // This load's stored press goes with the row; a press another load owns is its own to clear.
+    await claimHeld($, 'own').catch(err => debug($, `trailhead mod: stored press not cleared: ${String(err)}`))
     try {
       await update($, pendingPhase, () => null)
     } finally {
@@ -774,16 +807,24 @@ async function dropPending($: Dollar) {
 // Sends the press: /clear, then `/trailhead:<verb> <n>` in the new conversation. Every await comes first, then the
 // turn check and the /clear call follow with no await between, so a turn that started at any point before is seen
 // and the press is held again instead of queued behind it in the host, where it could not be cancelled.
-async function dispatch($: Dollar, press: HeldPress) {
+async function dispatch($: Dollar, press: HeldPress, isStoredAtStart: boolean) {
   inFlight = press.id
   dispatching = { id: press.id, number: press.number, isCancelled: false, isSent: false }
   let isReheld = false
+  let isYielded = false
+  let isStored = isStoredAtStart
   const isUpdate = press.verb === 'update'
   try {
     let clearing: Promise<unknown> | null = null
     let before = ''
     let args = String(press.number)
     while (clearing === null) {
+      // The compare-and-set on the stored press comes first: a press another load took over is not this one's to send,
+      // and its row is not this one's to write (the marks stay, nothing below runs).
+      if (isStored) {
+        if ((await claimHeld($, 'own')) === null) return void (isYielded = true)
+        isStored = false
+      }
       await update($, pendingPhase, () => 'starting')
       before = await $.session.id()
       if (!isUpdate) {
@@ -801,6 +842,8 @@ async function dispatch($: Dollar, press: HeldPress) {
         break
       }
       // A turn began meanwhile: back to queued. Ownership returns to `held` only while the turn still runs, else go round.
+      await storeHeld($, press)
+      isStored = true
       await update($, pendingPhase, () => 'queued')
       // A cancel landed during that write: drop the press (isReheld stays false, so the finally clears the marks).
       if (dispatching?.isCancelled === true) return debug($, `trailhead mod: ${press.verb} ${press.number} cancelled before the clear`)
@@ -824,8 +867,9 @@ async function dispatch($: Dollar, press: HeldPress) {
     if (press.verb === 'update') $.ui.toast(`update not started: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     if (dispatching?.id === press.id) dispatching = null
-    // A press held again keeps its marks and its place in `held`; only the in-flight guard goes.
-    if (isReheld) inFlight = null
+    // A press held again keeps its marks and its place in `held`; a press yielded to another load keeps its marks
+    // for that load. Either way only the in-flight guard goes.
+    if (isReheld || isYielded) inFlight = null
     else {
       try {
         await dropPending($)
@@ -843,7 +887,7 @@ function releaseHeld($: Dollar) {
   const press = held
   if (press === null) return
   held = null
-  void dispatch($, press).catch(err => debug($, `trailhead mod: held press failed: ${String(err)}`))
+  void dispatch($, press, true).catch(err => debug($, `trailhead mod: held press failed: ${String(err)}`))
 }
 
 // The cancel button of a queued row: a held press never leaves the panel, so nothing is sent and the conversation
@@ -852,7 +896,7 @@ function releaseHeld($: Dollar) {
 async function cancelQueued($: Dollar, number: number) {
   if (held?.number === number) {
     held = null
-    return dropPending($)
+    return cancelHeld($)
   }
   if (dispatching?.number === number) {
     if (!dispatching.isSent) dispatching = { ...dispatching, isCancelled: true }
@@ -862,23 +906,46 @@ async function cancelQueued($: Dollar, number: number) {
     claiming = { ...claiming, isCancelled: true }
     return
   }
-  if (claiming !== null || dispatching !== null || inFlight !== null || held !== null) return
-  if ((await read($, pendingPhase)) !== 'queued' || (await read($, pendingWork)) !== number) return
-  // The reads above awaited: a press made meanwhile owns the atoms.
-  if (claiming !== null || dispatching !== null || inFlight !== null || held !== null) return
-  await dropPending($)
+  if (!isIdle()) return
+  // Counted as a drop in flight from here, so an adoption or the stale sweep never starts beside this cancel.
+  dropping += 1
+  try {
+    if ((await read($, pendingPhase)) !== 'queued' || (await read($, pendingWork)) !== number) return
+    // The reads above awaited: a press made meanwhile owns the atoms.
+    if (!isIdle(1)) return
+    // A press stored by a load that has not adopted it yet is cleared with its row; the claim decides against an adopter.
+    await claimHeld($, 'any')
+    await dropPending($)
+  } finally {
+    dropping -= 1
+  }
+}
+
+// The cancel of a press this load holds: the claim on the stored press decides, so a press another load took over
+// (or one a released dispatch already took) is never dropped from here.
+async function cancelHeld($: Dollar) {
+  dropping += 1
+  try {
+    if ((await claimHeld($, 'own')) === null) return
+    await dropPending($)
+  } finally {
+    dropping -= 1
+  }
 }
 
 // A pending claim the pane draws with no press behind it and no `queued` mark (a hot reload reset the module,
 // the atoms stayed) would block every press for good. Run from a zero-delay timer, as a render cannot write state.
 // The claim is read first, then the module state is checked: a press that took the claim has set its guards by
 // the time that read answers.
+// No press of this module is anywhere between its claim and its end; `own` drops in flight are the caller's.
+const isIdle = (ownDrops = 0): boolean =>
+  held === null && claiming === null && dispatching === null && inFlight === null && dropping === ownDrops
+
 let isClearingStale = false
 async function clearStale($: Dollar) {
   if (isClearingStale) return
   isClearingStale = true
   try {
-    const isIdle = () => held === null && claiming === null && dispatching === null && inFlight === null && dropping === 0
     if (!isIdle()) return
     // The claim is read with its version and released only if that version still stands, so a press that took the
     // slot meanwhile is never cleared. The phase goes first (while the stale claim still blocks every new press),
@@ -890,6 +957,7 @@ async function clearStale($: Dollar) {
     dropping += 1
     try {
       await update($, pendingPhase, () => null)
+      await claimHeld($, 'any')
       await $.state.set(PENDING, null, { ifVersion: version })
     } finally {
       dropping -= 1
@@ -899,6 +967,55 @@ async function clearStale($: Dollar) {
   } finally {
     isClearingStale = false
   }
+}
+
+// A queued row the new module load finds is either a press the replaced load held (adopted, then sent or held for
+// the next turn end) or a leftover of a module that did not store its press (cleared, and the person is told).
+// The claim on the stored press picks exactly one adopter; `claiming` keeps a cancel and the other sweeps out meanwhile.
+// The turn state is unknown at load (it resets to idle and the host reveals none), so an adopted press goes at once
+// when no turn is known to run: a queued /reload-plugins applies after the turn ends, where waiting for a turn hook
+// would wait for nothing. A reload landing mid-turn is not told apart; the next turn.start holds a press again.
+async function adoptQueued($: Dollar, number: number) {
+  if (!isIdle()) return
+  claiming = { number, isCancelled: false }
+  try {
+    await takeOver($, number)
+  } catch (err) {
+    debug($, `trailhead mod: queued press not adopted: ${String(err)}`)
+  } finally {
+    claiming = null
+  }
+  releaseHeld($)
+}
+
+async function takeOver($: Dollar, number: number) {
+  if ((await read($, pendingPhase)) !== 'queued' || (await read($, pendingWork)) !== number) return
+  const { value } = await $.state.get(HELD)
+  // Nothing stored: an older module held it, or its press cannot be told. The row has no owner.
+  if (value == null) return dropLeftover($, number)
+  if (value.load === LOAD_ID) return
+  const record = await claimHeld($, 'foreign')
+  if (record === null) return
+  const press = pressOfRecord(record, (pressCount += 1))
+  if (press === null || press.number !== number) return dropLeftover($, number)
+  if (claiming?.isCancelled === true) return dropPending($)
+  held = press
+}
+
+// The row of a press that cannot be sent: cleared, and the person told in a few words.
+async function dropLeftover($: Dollar, number: number) {
+  const isCancelled = claiming?.isCancelled === true
+  debug($, `trailhead mod: dropped a queued press with no owner (${number})`)
+  await dropPending($)
+  if (isCancelled) return
+  if (number === UPDATE_CLAIM) $.ui.toast('update not started: plugin reloaded')
+  else refuse($, number, 'plugin reloaded')
+}
+
+// The same, from a turn end (a closed pane draws nothing): the claim number is read first.
+async function adoptPending($: Dollar) {
+  const number = await read($, pendingWork)
+  if (number !== null) await adoptQueued($, number)
 }
 
 // The whiteboard ticket the panel last switched to. A module variable, not an atom: a /clear empties the atoms,
@@ -1061,7 +1178,12 @@ export function registerMapPane(on: On) {
     const result = await next(e)
     // The band's hook marks the turn over; the timer runs after the whole chain, and releases a held press.
     // Scheduled before the awaited reads below: a plugin reload landing during them cancels the pending waits.
-    if (e.agentId === undefined) $.clock.after(0, () => releaseHeld($))
+    if (e.agentId === undefined) {
+      $.clock.after(0, () => {
+        releaseHeld($)
+        void adoptPending($).catch(err => debug($, `trailhead mod: queued press not adopted: ${String(err)}`))
+      })
+    }
     await safeSyncPin($)
     await safeReadActiveMap($)
     void requestRefresh($, { isTurnEnd: true })
@@ -1145,6 +1267,8 @@ export function registerMapPane(on: On) {
     const offered = await read($, updateAvailable)
     const sent = sentBy(await read($, updateSent))
     if (pending !== null && phase !== 'queued') $.clock.after(0, () => void clearStale($))
+    // A queued row this load holds nothing for: a press the replaced load held, to adopt (or to clear).
+    else if (pending !== null && held === null) $.clock.after(0, () => void adoptQueued($, pending))
     const now = await $.clock.now()
     const cols = e.props.bodyColumns
     const isDock = e.props.placement === 'dock'

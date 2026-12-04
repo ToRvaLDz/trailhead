@@ -144,7 +144,7 @@ const stateText = (over: Record<string, unknown> = {}): string =>
   })
 
 // The plugin's atoms, which the engine resets on /clear.
-const ATOM_KEYS = ['workState', 'isOrphaned', 'promptSnapshot', 'mapPane', 'activeMap', 'viewedMap', 'isDashboard', 'dashboardPane', 'pendingWork', 'pendingPhase', 'updateAvailable', 'updateSent', 'paneAutoOpened', 'ownTicket', 'repoPin', 'myTickets']
+const ATOM_KEYS = ['workState', 'isOrphaned', 'promptSnapshot', 'mapPane', 'activeMap', 'viewedMap', 'isDashboard', 'dashboardPane', 'pendingWork', 'pendingPhase', 'updateAvailable', 'updateSent', 'paneAutoOpened', 'ownTicket', 'repoPin', 'myTickets', 'heldPress']
 
 // The update-check cache the pane reads (HOME and no XDG_CACHE_HOME in the rig).
 const UPDATE_CACHE = '/home/u/.cache/trailhead/update-check.json'
@@ -257,6 +257,8 @@ const rig = (on: On, engine?: any) => {
     phases: [] as unknown[],
     // Atom values the engine reports whatever was written (a state a hot reload left); a write clears the key.
     forced: {} as Record<string, unknown>,
+    // Answers a compare-and-set on the persisted held press as lost (another instance claimed it first).
+    lostHeldCas: false,
     // Runs once, before the next pendingPhase write lands (the row still reads what it read before).
     beforePhaseWrite: null as (() => void | Promise<void>) | null,
     session: SESSION,
@@ -342,8 +344,9 @@ const rig = (on: On, engine?: any) => {
   const emptied = new Set<string>()
   let clears = 0
   on('state.get', { plugin: 'trailhead' }, async (_$, e, next) => {
-    if (e.key in r.forced) return { value: { value: r.forced[e.key], version: 1 } }
     const read = await next(e)
+    // The forced value carries the store's real version, so a compare-and-set on it behaves as live.
+    if (e.key in r.forced) return { value: { value: r.forced[e.key], version: read.value?.version ?? 0 } }
     return emptied.has(e.key) ? { value: { value: undefined, version: read.value?.version ?? 0 } } : read
   })
   on('state.set', { plugin: 'trailhead' }, async (_$, e, next) => {
@@ -353,6 +356,7 @@ const rig = (on: On, engine?: any) => {
       await hold?.()
       r.phases.push(e.value)
     }
+    if (e.key === 'heldPress' && r.lostHeldCas && e.ifVersion !== undefined) return { value: { isSet: false, version: 99 } }
     delete r.forced[e.key]
     emptied.delete(e.key)
     return next(e)
@@ -2265,7 +2269,7 @@ for (const surface of SURFACES) {
     })
   }
 
-  test(`a cancel on a stuck queued row (nothing held, nothing sending) clears it [${surface}]`, async ($, on) => {
+  test(`a cancel on a queued row left by an older module, before the dropped-press sweep, clears it [${surface}]`, async ($, on) => {
     const r = rig(on, $)
     await $.session.start(START)
     const ui = await openAndMount($, r)
@@ -2277,8 +2281,140 @@ for (const surface of SURFACES) {
     await settle(r)
     await ui.redraw()
     expect(r.runs).toEqual([])
+    expect(r.toasts).toEqual([])
     expect(await ui.find({ key: 'queued-209' })).toBeUndefined()
     expect(await ui.find({ key: 'work-209' })).toBeDefined()
+  })
+
+  // What a plugin reload leaves behind a press held by the module it replaced: the claim, the queued phase and
+  // the persisted press, owned by a load that is gone.
+  const REPLACED = { load: 'an-earlier-load', id: 7 }
+  const replaced = (verb: 'work' | 'resume', number: number) => ({
+    pendingWork: number,
+    pendingPhase: 'queued',
+    heldPress: { ...REPLACED, verb, number },
+  })
+
+  for (const [verb, number, command] of [
+    ['work', 209, 'trailhead:work'],
+    ['resume', 230, 'trailhead:resume'],
+  ] as const) {
+    test(`a ${verb} press held by a replaced module is sent when the new one draws and no turn runs [${surface}]`, async ($, on) => {
+      const r = rig(on, $)
+      r.tickets = [...TICKETS, issue(230, 'Paused one', ['trailhead:build', 'trailhead:paused'], ['alice'])]
+      await $.session.start(START)
+      const ui = await openAndMount($, r)
+      r.forced = replaced(verb, number)
+      await ui.redraw()
+      await settle(r)
+      expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command, args: String(number) }])
+      expect(r.toasts).toEqual([])
+      await ui.redraw()
+      expect(await ui.find({ key: `queued-${number}` })).toBeUndefined()
+    })
+  }
+
+  test(`a press adopted from a replaced module waits for a running turn and goes at its end [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    await startMainTurn($)
+    r.forced = replaced('work', 209)
+    await ui.redraw()
+    await settle(r)
+    expect(r.runs).toEqual([])
+    expect(await textOf(ui, 'queued-209')).toBe('queued')
+    await completeTurn($)
+    await settle(r)
+    expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '209' }])
+  })
+
+  test(`two draws racing to adopt one press send it once [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = replaced('work', 209)
+    await ui.redraw()
+    await ui.redraw()
+    await settle(r)
+    expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '209' }])
+  })
+
+  test(`an adoption that loses the claim sends nothing and leaves the row to the winner [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = replaced('work', 209)
+    r.lostHeldCas = true
+    await ui.redraw()
+    await settle(r)
+    expect(r.runs).toEqual([])
+    expect(r.toasts).toEqual([])
+    expect(await textOf(ui, 'queued-209')).toBe('queued')
+  })
+
+  test(`a cancel after the adoption sends nothing [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    await startMainTurn($)
+    r.forced = replaced('work', 209)
+    await ui.redraw()
+    await settle(r)
+    expect(await textOf(ui, 'queued-209')).toBe('queued')
+    await ui.press({ key: 'cancel-209' })
+    await settle(r)
+    await completeTurn($)
+    await settle(r)
+    expect(r.runs).toEqual([])
+    await ui.redraw()
+    expect(await ui.find({ key: 'queued-209' })).toBeUndefined()
+    expect(await ui.find({ key: 'work-209' })).toBeDefined()
+  })
+
+  test(`a cancel racing the adoption sends nothing [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = replaced('work', 209)
+    await ui.redraw()
+    await ui.press({ key: 'cancel-209' })
+    await settle(r)
+    expect(r.runs).toEqual([])
+    await ui.redraw()
+    expect(await ui.find({ key: 'queued-209' })).toBeUndefined()
+  })
+
+  test(`a queued row with no persisted press (left by an older module) is cleared with a toast [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = { pendingWork: 209, pendingPhase: 'queued' }
+    await ui.redraw()
+    await settle(r)
+    expect(r.runs).toEqual([])
+    expect(r.toasts).toEqual(['#209 not started: plugin reloaded'])
+    await ui.redraw()
+    expect(await ui.find({ key: 'queued-209' })).toBeUndefined()
+    expect(await ui.find({ key: 'work-209' })).toBeDefined()
+    await ui.press({ key: 'work-210' })
+    await settle(r)
+    expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '210' }])
+  })
+
+  test(`a press mid-claim in this module is not dropped as a left-over queued row [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    await startMainTurn($)
+    await ui.press({ key: 'work-209' })
+    await ui.redraw()
+    await settle(r)
+    expect(r.toasts).toEqual([])
+    expect(await textOf(ui, 'queued-209')).toBe('queued')
+    await completeTurn($)
+    await settle(r)
+    expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '209' }])
   })
 
   test(`the mod's own clear leaves the row starting across the reset until the verb settles [${surface}]`, async ($, on) => {
@@ -4225,6 +4361,35 @@ for (const surface of SURFACES) {
     await settle(r)
     await ui.redraw()
     expect(r.runs).toEqual([])
+    expect(await hasKey(ui, 'update-queued')).toBe(false)
+    expect(await hasKey(ui, 'update')).toBe(true)
+  })
+
+  test(`an update press held by a replaced module is sent when the new one draws [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    r.update = updateCache()
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = { pendingWork: 0, pendingPhase: 'queued', heldPress: { load: 'an-earlier-load', id: 3, verb: 'update', number: 0, latest: '0.16.0' } }
+    await ui.redraw()
+    await settle(r)
+    expect(r.runs).toEqual([UPDATE_RUN])
+    expect(r.toasts).toEqual([])
+    await ui.redraw()
+    expect(await textOf(ui, 'update-note')).toBe(NOTE)
+  })
+
+  test(`an update claim queued by an older module, with no persisted press, is cleared with a toast [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    r.update = updateCache()
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = { pendingWork: 0, pendingPhase: 'queued' }
+    await ui.redraw()
+    await settle(r)
+    expect(r.runs).toEqual([])
+    expect(r.toasts).toEqual(['update not started: plugin reloaded'])
+    await ui.redraw()
     expect(await hasKey(ui, 'update-queued')).toBe(false)
     expect(await hasKey(ui, 'update')).toBe(true)
   })
