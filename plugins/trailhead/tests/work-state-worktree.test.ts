@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import { posixPath } from './posix-path'
 import { unscrub } from './unscrub'
 
 import { resetLocate } from '../hooks/mod/work-state-locate'
@@ -41,13 +42,14 @@ const rig = (on: On) => {
     return out('')
   })
   on('fs.list', (_$, e) => {
-    r.ls.push(e.path ?? '')
+    r.ls.push(posixPath(e.path ?? ''))
     return { value: r.siblings.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
   })
   on('fs.read', (_$, e) => {
-    const root = e.path.endsWith(FILE) ? e.path.slice(0, -FILE.length) : null
+    const path = posixPath(e.path)
+    const root = path.endsWith(FILE) ? path.slice(0, -FILE.length) : null
     const text = root === null ? undefined : r.files[root]
-    return text === undefined ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: text }
+    return text === undefined ? { deny: `ENOENT: no such file or directory, open '${path}'` } : { value: text }
   })
   on('ui.status', (_$, e) => {
     r.statuses.push(e.text)

@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { posixCwd, posixPath } from './posix-path'
 import { unscrub } from './unscrub'
 
 // #347: the pinned checkout deleted under the session (a finished worktree). The pin must leave the dead
@@ -17,9 +18,9 @@ const setup = (on: any, rig: Rig) => {
   })
   on('fs.read', () => ({ deny: 'ENOENT: none' }))
   on('fs.write', () => ({ value: undefined }))
-  on('fs.exists', (_$: unknown, e: { path: string }) => ({ value: rig.alive.has(e.path) }))
+  on('fs.exists', (_$: unknown, e: { path: string }) => ({ value: rig.alive.has(posixPath(e.path)) }))
   on('fs.list', (_$: unknown, e: { path: string }) => ({
-    value: e.path === '/work' ? [...rig.alive].filter(p => p.startsWith('/work/')).map(p => ({ name: p.slice(6), kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) : [],
+    value: posixPath(e.path) === '/work' ? [...rig.alive].filter(p => p.startsWith('/work/')).map(p => ({ name: p.slice(6), kind: 'dir', size: 0, mtimeMs: 0, isLink: false })) : [],
   }))
   on('clock.now', () => ({ value: rig.now }))
   on('ui.status', () => ({ value: undefined }))
@@ -32,8 +33,9 @@ const setup = (on: any, rig: Rig) => {
   on('session.repo', () => ({ value: { root: DEAD, remote: REMOTE, internal: false } }))
   on('env.get', () => ({ value: undefined }))
   on('process.run', (_$: unknown, e: { argv: string[]; init?: { cwd?: string } }) => {
-    rig.calls.push({ argv: [...unscrub(e.argv)], cwd: e.init?.cwd })
-    if (e.init?.cwd !== undefined && !rig.alive.has(e.init.cwd)) return { deny: 'spawn git ENOENT' }
+    const cwd = posixCwd(e.init?.cwd)
+    rig.calls.push({ argv: [...unscrub(e.argv)], cwd })
+    if (cwd !== undefined && !rig.alive.has(cwd)) return { deny: 'spawn git ENOENT' }
     const [, flag, path, ...rest] = unscrub(e.argv)
     if (flag !== '-C' || path === undefined || !rig.alive.has(path)) {
       // Probes outside -C run in the session cwd, which is gone: top-level reads fail.

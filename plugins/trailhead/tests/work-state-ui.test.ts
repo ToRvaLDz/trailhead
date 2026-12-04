@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import { posixPath } from './posix-path'
 
 const SURFACES = ['terminal', 'desktop'] as const
 const SESSION = 'sess-A'
@@ -51,24 +52,29 @@ const rig = (on: On, engine: any) => {
     registry: new Error('EACCES') as string[] | Error,
   }
   on('env.get', (_$, e) => ({ value: e.name === 'CLAUDE_CONFIG_DIR' ? '/cfg' : undefined }))
-  on('fs.exists', (_$, e) => ({ value: e.path === '/proc/self' || /^\/proc\/\d+$/.test(e.path) }))
+  on('fs.exists', (_$, e) => {
+    const path = posixPath(e.path)
+    return { value: path === '/proc/self' || /^\/proc\/\d+$/.test(path) }
+  })
   on('fs.list', (_$, e) => {
-    if (e.path !== '/cfg/sessions') return { deny: `unexpected list of ${e.path}` }
+    const path = posixPath(e.path ?? '')
+    if (path !== '/cfg/sessions') return { deny: `unexpected list of ${path}` }
     if (r.registry instanceof Error) return { deny: r.registry.message }
     return { value: r.registry.map((_id, i) => ({ name: `${100 + i}.json`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }
   })
   on('session.repo', () => ({ value: r.repo }))
   on('fs.read', (_$, e) => {
     r.reads += 1
-    if (e.path.startsWith('/cfg/sessions/')) {
-      const i = Number(e.path.slice('/cfg/sessions/'.length).replace('.json', '')) - 100
+    const path = posixPath(e.path)
+    if (path.startsWith('/cfg/sessions/')) {
+      const i = Number(path.slice('/cfg/sessions/'.length).replace('.json', '')) - 100
       const id = r.registry instanceof Error ? undefined : r.registry[i]
-      return id === undefined ? { deny: `ENOENT: ${e.path}` } : { value: JSON.stringify({ sessionId: id, pid: 100 + i }) }
+      return id === undefined ? { deny: `ENOENT: ${path}` } : { value: JSON.stringify({ sessionId: id, pid: 100 + i }) }
     }
-    if (!e.path.endsWith('/.trailhead/work-state.json')) return { deny: `unexpected read of ${e.path}` }
+    if (!path.endsWith('/.trailhead/work-state.json')) return { deny: `unexpected read of ${path}` }
     // A relative path reaches the hook resolved against the host's directory; the engine resolves it
     // against the session's, so outside the repo it misses. A pinned read is absolute and stays.
-    if (!e.path.startsWith('/repo/') && r.cwd !== '/repo') return { deny: `ENOENT: no such file or directory, open '${e.path}'` }
+    if (!path.startsWith('/repo/') && r.cwd !== '/repo') return { deny: `ENOENT: no such file or directory, open '${path}'` }
     if (r.file === null) return { deny: "ENOENT: no such file or directory, open '.trailhead/work-state.json'" }
     if (r.file instanceof Error) return { deny: r.file.message }
     return { value: r.file }

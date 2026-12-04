@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import { posixPath } from './posix-path'
 import { unscrub } from './unscrub'
 
 import { resetAutoRun } from '../hooks/mod/auto-run'
@@ -51,7 +52,7 @@ const rig = (on: On) => {
   on('process.run', (_$, e) => {
     const line = unscrub(e.argv).join(' ')
     r.runs.push(line)
-    r.cwds.push(e.cwd ?? '')
+    r.cwds.push(posixPath(e.cwd ?? ''))
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (line === 'git rev-parse --show-toplevel') return out(`${r.toplevel}\n`)
     if (line === 'git worktree list --porcelain') return r.worktrees instanceof Error ? { deny: r.worktrees.message } : out(r.worktrees)
@@ -69,11 +70,12 @@ const rig = (on: On) => {
   })
   on('fs.list', () => ({ value: r.siblings.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_$, e) => {
-    r.reads.push(e.path)
-    if (e.path === RECORD) return r.record === null ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: r.record }
-    const root = e.path.endsWith(FILE) ? e.path.slice(0, -FILE.length) : null
+    const path = posixPath(e.path)
+    r.reads.push(path)
+    if (path === RECORD) return r.record === null ? { deny: `ENOENT: no such file or directory, open '${path}'` } : { value: r.record }
+    const root = path.endsWith(FILE) ? path.slice(0, -FILE.length) : null
     const text = root === null ? undefined : r.files[root]
-    return text === undefined ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: text }
+    return text === undefined ? { deny: `ENOENT: no such file or directory, open '${path}'` } : { value: text }
   })
   on('ui.status', (_$, e) => {
     r.statuses.push(e.text)

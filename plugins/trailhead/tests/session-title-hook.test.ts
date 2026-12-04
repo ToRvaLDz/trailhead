@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
+import { posixPath } from './posix-path'
 import { unscrub } from './unscrub'
 
 const SESSION = 'sess-A'
@@ -15,8 +16,9 @@ const stateText = (over: Record<string, unknown> = {}): string =>
 const rig = (on: On) => {
   const r = { file: null as string | null, id: SESSION, root: '/repo', remote: 'git@github.com:ToRvaLDz/trailhead.git' }
   on('fs.read', (_$, e) => {
-    if (r.file === null || !e.path.startsWith('/repo/')) return { deny: "ENOENT: no such file or directory, open '.trailhead/work-state.json'" }
-    return e.path.endsWith('/.trailhead/work-state.json') ? { value: r.file } : { deny: `unexpected read of ${e.path}` }
+    const path = posixPath(e.path)
+    if (r.file === null || !path.startsWith('/repo/')) return { deny: "ENOENT: no such file or directory, open '.trailhead/work-state.json'" }
+    return path.endsWith('/.trailhead/work-state.json') ? { value: r.file } : { deny: `unexpected read of ${path}` }
   })
   on('session.id', () => ({ value: r.id }))
   on('session.repo', () => ({ value: { root: r.root, remote: r.remote, internal: false } }))

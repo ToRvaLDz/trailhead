@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import { posixCwd, posixPath } from './posix-path'
 import { unscrub } from './unscrub'
 
 const SURFACES = ['terminal', 'desktop'] as const
@@ -309,12 +310,13 @@ const rig = (on: On, engine?: any) => {
   }
   on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
   on('fs.read', async (_$, e) => {
-    if (e.path === UPDATE_CACHE) return r.update === null ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: r.update }
+    const asked = posixPath(e.path)
+    if (asked === UPDATE_CACHE) return r.update === null ? { deny: `ENOENT: no such file or directory, open '${asked}'` } : { value: r.update }
     // A relative path reaches the hook already resolved against the host's directory, not the repo's: put
     // it under the session's working directory, which is what the engine resolves it against. A path under
     // one of the repos is absolute (a pinned read) and stays.
-    const isAbsolute = [ROOT, ROOT_OTHER, ROOT_TREE].some(root => e.path.startsWith(`${root}/`))
-    const path = isAbsolute ? e.path : `${r.cwd}${e.path.slice(e.path.indexOf('/.trailhead/'))}`
+    const isAbsolute = [ROOT, ROOT_OTHER, ROOT_TREE].some(root => asked.startsWith(`${root}/`))
+    const path = isAbsolute ? asked : `${r.cwd}${asked.slice(asked.indexOf('/.trailhead/'))}`
     r.reads.push(path)
     if (path.endsWith('/.trailhead/active-map') && r.beforeMarkerRead !== null) {
       const hook = r.beforeMarkerRead
@@ -324,14 +326,14 @@ const rig = (on: On, engine?: any) => {
     const root = path.startsWith(`${ROOT_TREE}/`) ? ROOT_TREE : path.startsWith(`${ROOT_OTHER}/`) ? ROOT_OTHER : path.startsWith(`${ROOT}/`) ? ROOT : null
     const marker = root === ROOT_TREE ? r.treeActive : root === ROOT_OTHER ? r.otherActive : r.active
     const file = path.endsWith('/.trailhead/active-map') ? (root === null ? null : marker) : path.endsWith('/.trailhead/work-state.json') ? (root === null ? null : r.work) : undefined
-    if (file === undefined) return { deny: `unexpected read of ${e.path}` }
-    if (file === null) return { deny: `ENOENT: no such file or directory, open '${e.path}'` }
+    if (file === undefined) return { deny: `unexpected read of ${asked}` }
+    if (file === null) return { deny: `ENOENT: no such file or directory, open '${asked}'` }
     if (file instanceof Error) return { deny: file.message }
     return { value: file }
   })
   r.defaultGh = defaultGh
   on('fs.write', (_$, e) => {
-    r.writes.push(e.path)
+    r.writes.push(posixPath(e.path))
     return { value: undefined }
   })
   // The engine's /clear, in the order seen live: the old session ends, the atoms reset and the id
@@ -393,16 +395,16 @@ const rig = (on: On, engine?: any) => {
   })
   on('session.repo', () => (r.repoFails ? { deny: 'repo read failed' } : { value: r.repo }))
   // A checkout in `gone` no longer exists on disk; nothing else is listed beside it.
-  on('fs.exists', (_$, e) => ({ value: !r.gone.includes(e.path) }))
+  on('fs.exists', (_$, e) => ({ value: !r.gone.includes(posixPath(e.path)) }))
   on('fs.list', () => ({ value: [] }))
   on('session.root', () => ({ value: r.sessionRoot }))
   on('session.cwd', () => ({ value: r.cwd }))
   on('process.run', async (_$, e) => {
     // The pin's own `git rev-parse --show-toplevel`: answered apart, never counted as a `gh` call.
     if (unscrub(e.argv)[0] === 'git') {
-      r.gitCalls.push({ argv: [...unscrub(e.argv)], cwd: e.init?.cwd })
+      const where = posixCwd(e.init?.cwd)
+      r.gitCalls.push({ argv: [...unscrub(e.argv)], cwd: where })
       // Answered per directory, like git: the worktree gives `top`, the other checkouts their own root.
-      const where = e.init?.cwd
       if (unscrub(e.argv)[1] === 'remote') {
         const remote = r.gitRemote === null ? { exitCode: 2, stdout: '', stderr: '' } : { exitCode: 0, stdout: `${r.gitRemote}\n`, stderr: '' }
         return { value: { ...remote, isStdoutTruncated: false, isStderrTruncated: false } }
@@ -427,9 +429,10 @@ const rig = (on: On, engine?: any) => {
       return { value: { ...out, isStdoutTruncated: false, isStderrTruncated: false } }
     }
     r.calls.push([...unscrub(e.argv)])
-    r.cwds.push(e.init?.cwd)
+    const cwd = posixCwd(e.init?.cwd)
+    r.cwds.push(cwd)
     // `gh` needs a repo around it: without its own cwd it uses the session's, wherever a `cd` left it.
-    const where = e.init?.cwd ?? r.cwd
+    const where = cwd ?? r.cwd
     // A spawn in a deleted directory fails the way a missing binary does.
     if (r.gone.includes(where)) return { deny: 'spawn gh ENOENT' }
     if (where !== ROOT && where !== ROOT_OTHER && where !== ROOT_TREE) {
