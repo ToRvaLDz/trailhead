@@ -54,6 +54,13 @@ t('no mod file spawns git without the wrapper', () => {
   }
 });
 
+t('only the probe builds a wrapped argv: call sites go through git-env-probe', () => {
+  for (const f of fs.readdirSync(modDir).filter((n) => /\.tsx?$/.test(n) && n !== 'git-env.ts' && n !== 'git-env-probe.ts')) {
+    const src = fs.readFileSync(path.join(modDir, f), 'utf8');
+    assert.ok(!/from '\.\/git-env'/.test(src), `${f} imports ./git-env directly; use gitCmd() / scrubbedArgv() from ./git-env-probe`);
+  }
+});
+
 t('the probe asks for exactly GIT_LOCATION_VARS, as string literals, in order', () => {
   const src = fs.readFileSync(path.join(modDir, 'git-env-probe.ts'), 'utf8');
   const asked = [...src.matchAll(/\$\.env\.get\('([A-Z_]+)'\)/g)].map((m) => m[1]);
