@@ -2,6 +2,19 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.21.1 (2026-12-04)
+
+### Why
+The map panel now works on Windows: it no longer fails to start git and gh, compares checkout paths the way Windows writes them, and its tests pass there. A held panel press survives a plugin reload, and two guards close bypasses.
+
+### Fixed
+- **Panel on Windows (#401, #429, #431, #432).** Spawns no longer go through the POSIX `env`, so the panel stops reporting "gh not installed"; a failed spawn names the binary that failed. Root comparisons fold separators and drive-letter case (`C:\x` and `C:/x` are one checkout), path helpers split on both separators and keep Windows roots, and the git fallback accepts Windows toplevels, so sibling clones and auto-run slots are found again.
+- **Mod test suite on Windows (#430).** The fakes map engine-resolved paths back to POSIX, so the suite runs green on Windows.
+- **Held panel press across a reload (#405).** A press held while a queued `/reload-plugins` replaces the mod at turn end is kept and sent once, never read as a leftover, never lost to a reload that killed its sender.
+- **Commit guard (#378).** `git commit` behind a separator, subshell or wrapper is checked; escaped-quote and `xargs -I` messages it cannot read fail open.
+- **Secret-read guard (#377).** Input redirects with an fd prefix (`3<file`) are blocked like plain ones.
+- **Mockup links open where the work is (#433).** Under `design: artifacts`, every reported mockup link deep-links to the ticket's page and to each artboard on the canvas, not to the bare canvas.
+
 ## 0.21.0 (2026-12-04)
 
 ### Why
