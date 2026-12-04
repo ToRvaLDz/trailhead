@@ -9,9 +9,11 @@ export const parseWorktreeBranches = (porcelain: string): { path: string; branch
   porcelain
     .split(/\n\s*\n/)
     .map(block => block.split('\n'))
-    .filter(lines => lines.some(line => line.startsWith('worktree /')))
+    .filter(lines => lines.some(line => /^worktree (?:\/|[A-Za-z]:[\\/]|\\\\)/.test(line)))
     .map(lines => {
-      const path = (lines.find(line => line.startsWith('worktree ')) as string).slice('worktree '.length).replace(/(.)\/+$/, '$1')
+      const raw = (lines.find(line => line.startsWith('worktree ')) as string).slice('worktree '.length).replace(/(.)[\\/]+$/, '$1')
+      // A drive root keeps its separator: `C:/` stays `C:/`, never `C:`.
+      const path = /^[A-Za-z]:$/.test(raw) ? `${raw}/` : raw
       const branch = lines.find(line => line.startsWith('branch '))
       return { path, branch: branch === undefined ? null : branch.slice('branch '.length) }
     })

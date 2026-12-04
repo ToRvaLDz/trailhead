@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { candidates, isOwnState, parseWorktrees, pickOwn, siblingClones, submoduleBases } from '../hooks/mod/work-state-locate'
+import { candidates, dirname, isOwnState, parseWorktrees, pickOwn, siblingClones, submoduleBases, trim } from '../hooks/mod/work-state-locate'
 
 const state = (session: string | null) =>
   JSON.stringify({ map: null, ticket: 270, title: 'T', step: 'execute', auto: false, autoDone: 0, session, updatedAt: null })
@@ -49,4 +49,32 @@ test('only a state naming this session is adopted', () => {
   expect(isOwnState('{not json', 'A')).toBe(false)
   expect(pickOwn([null, state(null), state('B'), state('A'), state('A')], 'A')).toBe(3)
   expect(pickOwn([null, state('B')], 'A')).toBe(-1)
+})
+
+test('siblingClones handles Windows roots in both separators and at a drive root', () => {
+  const names = ['repo-t5', 'other']
+  expect(siblingClones('C:\\Users\\x\\repo', names)).toEqual(['C:\\Users\\x\\repo-t5'])
+  expect(siblingClones('C:/Users/x/repo', names)).toEqual(['C:/Users/x/repo-t5'])
+  expect(siblingClones('C:/repo', names)).toEqual(['C:/repo-t5'])
+  expect(siblingClones('C:\\repo', names)).toEqual(['C:/repo-t5'])
+  expect(siblingClones('C:\\Users\\x\\repo\\', names)).toEqual(['C:\\Users\\x\\repo-t5'])
+})
+
+test('dirname climbs either separator and never past the root', () => {
+  expect(dirname('C:\\Users\\x\\repo')).toBe('C:\\Users\\x')
+  expect(dirname('C:/repo')).toBe('C:/')
+  expect(dirname('/repo')).toBe('/')
+})
+
+test('trim drops trailing separators and keeps a bare root', () => {
+  expect(trim('/')).toBe('/')
+  expect(trim('C:/')).toBe('C:/')
+  expect(trim('C:\\')).toBe('C:/')
+  expect(trim('C:\\a\\r\\')).toBe('C:\\a\\r')
+  expect(trim('/a/r//')).toBe('/a/r')
+})
+
+test('parseWorktrees accepts Windows checkouts and keeps a drive root', () => {
+  const out = 'worktree C:/a/r\nHEAD abc\nbranch refs/heads/main\n\nworktree C:\\a\\r-t5\\\ndetached\n\nworktree C:/\nbare\n'
+  expect(parseWorktrees(out)).toEqual(['C:/a/r', 'C:\\a\\r-t5', 'C:/'])
 })

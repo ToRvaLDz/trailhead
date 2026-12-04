@@ -4,16 +4,22 @@
 import type { EngineInterface } from 'claude-code'
 
 import { gitCmd } from './git-env-probe'
-import { sameRoot } from './repo-pin'
+import { parentOf, sameRoot } from './repo-pin'
 import { isMissing, parseWorkState } from './work-state-view'
 import { MAX_FAILURES, parseWorktreeBranches } from './worktree-porcelain'
 
 const STATE_PATH = '.trailhead/work-state.json'
 const LOOKUP_TIMEOUT_MS = 5_000
 
-export const dirname = (path: string): string => path.replace(/\/+$/, '').replace(/\/[^/]*$/, '') || '/'
-const basename = (path: string): string => path.replace(/\/+$/, '').replace(/^.*\//, '')
-export const trim = (path: string): string => (path.length > 1 ? path.replace(/\/+$/, '') : path)
+// Paths come as git prints them: POSIX `/a/b`, or Windows `C:/a/b` / `C:\a\b`, so both separators count.
+export const dirname = parentOf
+const basename = (path: string): string => path.replace(/[\\/]+$/, '').replace(/^.*[\\/]/, '')
+// Drops trailing separators; a bare root keeps one (`/`, `C:/`), never `C:`.
+export const trim = (path: string): string => {
+  const stripped = path.replace(/[\\/]+$/, '')
+  if (stripped === path) return path
+  return stripped === '' ? '/' : /^[A-Za-z]:$/.test(stripped) ? `${stripped}/` : stripped
+}
 
 // The checkout paths of `git worktree list --porcelain`, in the order git prints them (main first).
 export const parseWorktrees = (porcelain: string): string[] => parseWorktreeBranches(porcelain).map(w => w.path)
@@ -36,11 +42,13 @@ const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 // each of `bases` (the submodule clones), sorted.
 export const siblingClones = (mainRoot: string, names: readonly string[], bases: readonly string[] = []): string[] => {
   const parent = dirname(mainRoot)
+  // The clone is joined with the separator the parent uses (`\` only for a backslash-only parent); a root keeps its own.
+  const sep = parent.includes('\\') && !parent.includes('/') ? '\\' : '/'
   const pattern = new RegExp(`^(?:${[basename(mainRoot), ...bases].map(escaped).join('|')})-t\\d+$`)
   return names
     .filter(name => pattern.test(name))
     .sort()
-    .map(name => `${parent === '/' ? '' : parent}/${name}`)
+    .map(name => `${parent}${/[\\/]$/.test(parent) ? '' : sep}${name}`)
 }
 
 // Where to look, in order: the worktrees, then the sibling clones.
