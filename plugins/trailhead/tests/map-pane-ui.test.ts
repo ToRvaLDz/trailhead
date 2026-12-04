@@ -2423,6 +2423,57 @@ for (const surface of SURFACES) {
     expect(await textOf(ui, 'queued-209')).toBe('queued')
   })
 
+  // The owner that marked a press taken writes `starting` within milliseconds; one a reload killed first never does.
+  const TAKEN_RECHECK = 2_000
+  const takenBy = (phase: 'queued' | 'starting') => ({ ...replaced('work', 209), pendingPhase: phase, heldPress: { ...REPLACED, verb: 'work', number: 209, isTaken: true } })
+
+  test(`a taken press whose owner never moved the row on is cleared, with a toast, after a while [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = takenBy('queued')
+    await ui.redraw()
+    await settle(r)
+    expect(r.toasts).toEqual([])
+    await r.clock.advance(TAKEN_RECHECK)
+    await settle(r)
+    expect(r.runs).toEqual([])
+    expect(r.toasts).toEqual(['#209 not started: plugin reloaded'])
+    await ui.redraw()
+    expect(await ui.find({ key: 'queued-209' })).toBeUndefined()
+  })
+
+  test(`a taken press whose owner moved the row on is left alone [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = takenBy('queued')
+    await ui.redraw()
+    await settle(r)
+    r.forced = takenBy('starting')
+    await r.clock.advance(TAKEN_RECHECK)
+    await settle(r)
+    expect(r.toasts).toEqual([])
+    expect(r.runs).toEqual([])
+    expect(r.forced.pendingWork).toBe(209)
+  })
+
+  test(`a cancel on a taken press the owner abandoned ends with the row cleared [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = takenBy('queued')
+    await ui.redraw()
+    await ui.press({ key: 'cancel-209' })
+    await settle(r)
+    await r.clock.advance(TAKEN_RECHECK)
+    await settle(r)
+    expect(r.runs).toEqual([])
+    await ui.redraw()
+    expect(await ui.find({ key: 'queued-209' })).toBeUndefined()
+    expect(await ui.find({ key: 'work-209' })).toBeDefined()
+  })
+
   test(`a press mid-claim in this module is not dropped as a left-over queued row [${surface}]`, async ($, on) => {
     const r = rig(on, $)
     await $.session.start(START)

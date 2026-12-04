@@ -930,7 +930,7 @@ async function cancelQueued($: Dollar, number: number) {
     if (!isIdle(1)) return
     // A press stored by a load that has not adopted it yet is cleared with its row; the claim decides against an adopter.
     // A press its owner has taken is being sent or cancelled by that owner: not this cancel's to drop.
-    if ((await $.state.get(HELD)).value?.isTaken === true) return
+    if ((await $.state.get(HELD)).value?.isTaken === true) return watchTaken($, number)
     await claimHeld($, 'any')
     await dropPending($)
   } finally {
@@ -1011,13 +1011,42 @@ async function takeOver($: Dollar, number: number) {
   // Nothing stored: an older module held it, or its press cannot be told. The row has no owner.
   if (value == null) return dropLeftover($, number)
   // Taken by a live owner (its release or cancel in flight), or already this load's: no leftover, nothing to adopt.
-  if (value.load === LOAD_ID || value.isTaken === true) return
+  if (value.load === LOAD_ID) return
+  if (value.isTaken === true) return watchTaken($, number)
   const record = await claimHeld($, 'foreign')
   if (record === null) return
   const press = pressOfRecord(record, (pressCount += 1))
   if (press === null || press.number !== number) return dropLeftover($, number)
   if (claiming?.isCancelled === true) return dropPending($)
   held = press
+}
+
+// A taken press stands only while its owner shows progress: the owner moves the row on (`starting`) or clears it
+// within milliseconds, so a row still queued behind the same taken record after the wait is one whose owner a reload
+// killed between its claim and its write. One check at a time; the version pins the record the wait started on.
+const TAKEN_RECHECK_MS = 2_000
+let isWatching = false
+async function watchTaken($: Dollar, number: number) {
+  if (isWatching) return
+  const { version } = await $.state.get(HELD)
+  isWatching = true
+  $.clock.after(TAKEN_RECHECK_MS, () => void recheckTaken($, number, version).finally(() => (isWatching = false)))
+}
+
+async function recheckTaken($: Dollar, number: number, version: number) {
+  if (!isIdle()) return
+  claiming = { number, isCancelled: false }
+  try {
+    if ((await read($, pendingPhase)) !== 'queued' || (await read($, pendingWork)) !== number) return
+    const { value, version: now } = await $.state.get(HELD)
+    if (value == null || value.isTaken !== true || value.load === LOAD_ID || now !== version) return
+    if (!(await $.state.set(HELD, null, { ifVersion: version })).isSet) return
+    await dropLeftover($, number)
+  } catch (err) {
+    debug($, `trailhead mod: taken press not checked: ${String(err)}`)
+  } finally {
+    claiming = null
+  }
 }
 
 // The row of a press that cannot be sent: cleared, and the person told in a few words.
