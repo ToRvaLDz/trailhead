@@ -126,4 +126,64 @@ ok('--config-env value followed by a non-commit subcommand is allowed', rStatus.
 const rBogus = runHook('git --bogus commit -m "bad subject"');
 ok('an unknown global option is skipped as a flag, commit still checked', rBogus.code === 2);
 
+// --- #378: un `git commit` dietro separatore, subshell o wrapper va validato come quello nudo.
+const isBlock = (r) => r.code === 2 && /CONVENTIONAL_COMMITS_VIOLATION/.test(r.out);
+const isAllow = (r) => r.code === 0 && r.out.trim() === '';
+const BAD = 'git commit -m "bad subject"';
+const GOOD = 'git commit -m "feat: ok subject"';
+const SHAPES = [
+  ['&&', (c) => `git status && ${c}`],
+  ['||', (c) => `false || ${c}`],
+  [';', (c) => `git add . ; ${c}`],
+  ['; glued', (c) => `git add .;${c}`],
+  ['|', (c) => `echo x | ${c}`],
+  ['&', (c) => `sleep 1 & ${c}`],
+  ['newline', (c) => `git add .\n${c}`],
+  ['subshell', (c) => `(${c})`],
+  ['subshell after &&', (c) => `cd x && (${c})`],
+  ['second of two commits', (c) => `git commit -m "feat: first" && ${c}`],
+  ['env prefix', (c) => `FOO=bar ${c}`],
+  ['sudo', (c) => `sudo ${c}`],
+  ['sudo -u root', (c) => `sudo -u root ${c}`],
+  ['sudo NAME=v', (c) => `sudo FOO=bar ${c}`],
+  ['env', (c) => `env FOO=bar ${c}`],
+  ['env -u', (c) => `env -u FOO ${c}`],
+  ['env -S', (c) => `env -S '${c}'`],
+  ['nice -n', (c) => `nice -n 5 ${c}`],
+  ['timeout', (c) => `timeout 30 ${c}`],
+  ['timeout -s', (c) => `timeout -s KILL 30 ${c}`],
+  ['command', (c) => `command ${c}`],
+  ['exec', (c) => `exec ${c}`],
+  ['doas', (c) => `doas ${c}`],
+  ['ionice', (c) => `ionice -c 3 ${c}`],
+  ['stdbuf', (c) => `stdbuf -o0 ${c}`],
+  ['nohup', (c) => `nohup ${c}`],
+  ['builtin', (c) => `builtin ${c}`],
+  ['time', (c) => `time ${c}`],
+  ['setsid', (c) => `setsid ${c}`],
+  ['xargs', (c) => `echo x | xargs ${c}`],
+  ['nested wrappers', (c) => `sudo nice -n 5 env FOO=bar ${c}`],
+  ['wrapper in a later statement', (c) => `git status && sudo ${c}`],
+  ['wrapper then git global', (c) => `sudo ${c.replace('git ', 'git -C . ')}`],
+  ['full path wrapper', (c) => `/usr/bin/sudo ${c}`],
+];
+for (const [name, wrap] of SHAPES) {
+  ok(`#378 ${name}: bad subject is blocked`, isBlock(runHook(wrap(BAD))));
+  ok(`#378 ${name}: good subject is allowed`, isAllow(runHook(wrap(GOOD))));
+}
+ok('#378 Co-Authored-By behind a separator is blocked',
+  runHook('git add . && git commit -m "feat: ok\n\nCo-Authored-By: A <a@b.c>"').out.includes('CO_AUTHORED_BY_FORBIDDEN'));
+ok('#378 no commit statement, Co-Authored-By text is allowed', isAllow(runHook('echo "Co-Authored-By: A" && git status')));
+ok('#378 a heredoc -m behind && stays allowed', isAllow(runHook('git add . && git commit -m "$(cat <<\'EOF\'\nfeat: something valid\nEOF\n)"')));
+ok('#378 a separator inside the message does not split it', isAllow(runHook('git add . && git commit -m "feat: a && b ; c"')));
+
+// Fuori scopo per scelta: forme che il guard non vede e lascia passare.
+ok('#378 bash -c stays allowed', isAllow(runHook('bash -c "git commit -m \'bad subject\'"')));
+ok('#378 sh -c stays allowed', isAllow(runHook('sh -c "git commit -m \'bad subject\'"')));
+ok('#378 eval stays allowed', isAllow(runHook('eval "git commit -m \'bad subject\'"')));
+ok('#378 command substitution stays allowed', isAllow(runHook('echo $(git commit -m "bad subject")')));
+ok('#378 command -v git commit is a lookup, allowed', isAllow(runHook('command -v git commit -m "bad subject"')));
+ok('#378 git status with -m text is allowed', isAllow(runHook('git status && echo git commit -m "bad subject"')));
+ok('#378 a wrapper not followed by git is allowed', isAllow(runHook('sudo ls && echo "git commit -m bad"')));
+
 console.log(`✓ commit-guard: ${passed} assertions passed`);

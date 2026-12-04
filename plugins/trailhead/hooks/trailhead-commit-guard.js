@@ -18,22 +18,44 @@ function blockVerdict(code, reason) {
   return { kind: 'block', payload: { decision: 'block', code, reason } };
 }
 
-// Token-walk: is this shell string a `git commit …`? Handles env-var prefixes
-// (FOO=bar git …), full-path git, and global flags (-C path, -c k=v, --git-dir=…).
-// Le opzioni globali con valore separato vengono da lib/git-globals.js (#375),
-// require pigro dentro evaluate(): una lib mancante cade nel catch → allow.
-function isGitCommit(cmd) {
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const MAX_PEEL = 32;
+
+// Il testo di UNO statement è un `git commit …`? Toglie `(` iniziali, prefissi
+// NAME=valore e wrapper noti (lib/wrappers.js, anche annidati), poi salta le opzioni
+// globali di git (lib/git-globals.js, #375). Require pigri dentro evaluate(): una
+// lib mancante cade nel catch → allow.
+function isGitCommitStatement(text) {
   const { takesSeparateValue } = require('./lib/git-globals.js');
-  const toks = cmd.trim().split(/\s+/);
-  let i = 0;
-  while (i < toks.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(toks[i])) i++; // env prefix
-  if (i >= toks.length || !/(^|\/)git$/.test(toks[i])) return false;       // the git binary
-  i++;
-  while (i < toks.length && toks[i].startsWith('-')) {                     // global flags
-    if (takesSeparateValue(toks[i])) i++;                                  // il valore non è il sottocomando
+  const { tokenize, stripQuotes, basename } = require('./lib/shell-scan.js');
+  const { isWrapper, skipWrapperFlags } = require('./lib/wrappers.js');
+  const unq = (t) => stripQuotes(t);
+  let toks = tokenize(text);
+  for (let n = 0; n < MAX_PEEL && toks.length; n++) {
+    if (toks[0].startsWith('(')) { toks = [toks[0].replace(/^\(+/, ''), ...toks.slice(1)].filter(Boolean); continue; } // subshell
+    if (ASSIGN.test(toks[0])) { toks = toks.slice(1); continue; }                                 // prefisso env
+    const name = basename(unq(toks[0]));
+    if (!isWrapper(name)) break;
+    const r = skipWrapperFlags(toks, 0, { norm: unq, name, assign: ASSIGN, tokenize: (payload) => tokenize(unq(payload)), lookup: true });
+    toks = r.toks.slice(r.next);                                                                  // `command -v` svuota
+  }
+  if (!toks.length || basename(unq(toks[0])) !== 'git') return false;                            // il binario git
+  let i = 1;
+  while (i < toks.length && unq(toks[i]).startsWith('-')) {                                       // opzioni globali
+    if (takesSeparateValue(unq(toks[i]))) i++;                                                    // il valore non è il sottocomando
     i++;
   }
-  return toks[i] === 'commit';
+  return i < toks.length && unq(toks[i]) === 'commit';
+}
+
+// Gli statement (separatori `&&`, `||`, `;`, `|`, `&`, newline) che sono un git commit.
+// Uno statement racchiuso in subshell perde la `)` finale, che non fa parte del messaggio.
+function gitCommitStatements(cmd) {
+  const { splitStatementsWithSeparators } = require('./lib/shell-scan.js');
+  return splitStatementsWithSeparators(cmd)
+    .map((x) => x.text)
+    .filter(isGitCommitStatement)
+    .map((t) => (t.startsWith('(') ? t.replace(/\)+$/, '') : t));
 }
 
 // $(...) and backticks are the two command-substitution syntaxes. Inside a
@@ -59,7 +81,8 @@ function extractMessage(cmd) {
 // exits or writes; any internal error falls through to allow (crash-safe).
 function evaluate(cmd) {
   try {
-    if (!isGitCommit(cmd)) return ALLOW;
+    const commits = gitCommitStatements(cmd);
+    if (!commits.length) return ALLOW;
 
     // Co-Authored-By anywhere in the command (covers -m, -F, heredocs).
     if (CO_AUTHORED.test(cmd)) {
@@ -67,8 +90,10 @@ function evaluate(cmd) {
         'trailhead: do not add a Co-Authored-By trailer to commits. Remove it and commit again.');
     }
 
-    const msg = extractMessage(cmd);
-    if (msg) {
+    // Ogni statement che è un commit ha il suo -m: si blocca alla prima violazione.
+    for (const stmt of commits) {
+      const msg = extractMessage(stmt);
+      if (!msg) continue;
       // stripComments:false, this is the literal `-m` value, where git keeps
       // `#` lines as message text (cleanup=whitespace), so a `#…` first line is
       // a real subject to validate, not a comment to skip.
