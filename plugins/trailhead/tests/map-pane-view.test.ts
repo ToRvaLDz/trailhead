@@ -295,6 +295,7 @@ test('failureReason names the binary that failed to spawn', () => {
 test('failureReason maps the env exit 127 to the wrapped binary', () => {
   expect(failureReason({ exitCode: 127, stderr: "env: 'gh': No such file or directory\n" })).toBe('gh not installed')
   expect(failureReason({ exitCode: 127, stderr: 'env: gh: No such file or directory' })).toBe('gh not installed')
+  expect(failureReason({ exitCode: 127, stderr: 'env: \u2018gh\u2019: File o directory non esistente' })).toBe('gh not installed')
   expect(failureReason({ exitCode: 127, stderr: 'boom' })).toBe('gh failed (exit 127)')
   expect(failureReason({ exitCode: 1, stderr: "env: 'gh': No such file or directory" })).toBe('gh failed (exit 1)')
 })

@@ -193,7 +193,13 @@ async function liveCheckout($: EngineInterface, pin: RepoPin): Promise<string | 
     const top = await checkoutOf($, seed, key)
     if (top === null) continue
     // The seed's own worktree list names the main tree first, then the others.
-    const listed = await $.process.run(await gitCmd($, ['-C', top, 'worktree', 'list', '--porcelain']), { cwd: '/', timeoutMs: 5_000 }).catch(() => null)
+    const listed = await (async () => {
+      try {
+        return await $.process.run(await gitCmd($, ['-C', top, 'worktree', 'list', '--porcelain']), { cwd: '/', timeoutMs: 5_000 })
+      } catch {
+        return null
+      }
+    })()
     const paths = listed !== null && listed.exitCode === 0 ? parseWorktreeBranches(listed.stdout).map(w => w.path) : []
     for (const path of [...paths, top]) {
       if (path === pin.root || !(await exists($, path))) continue

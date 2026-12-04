@@ -437,8 +437,9 @@ export const failureReason = (failure: Failure): string => {
     if (/timed? ?out/i.test(text)) return 'offline: cannot reach GitHub'
     return 'gh failed (did not finish)'
   }
-  // `env -u ... <bin>` exits 127 when <bin> is missing: GNU quotes the name, BSD does not.
-  const wrapped = failure.exitCode === 127 ? /^env: '?([^':\s]+)'?: No such file or directory/m.exec(failure.stderr) : null
+  // `env -u ... <bin>` exits 127 only when <bin> is missing: GNU quotes the name (ASCII or curly quotes), BSD does not;
+  // the rest of the line is localized, so it is not matched.
+  const wrapped = failure.exitCode === 127 ? /^env: ['\u2018]?([^'\u2018\u2019:\s]+)['\u2019]?:/m.exec(failure.stderr) : null
   if (wrapped !== null) return `${wrapped[1]} not installed`
   if (/gh auth login|not logged in|authentication/i.test(failure.stderr)) return 'gh not authenticated (run gh auth login)'
   if (/error connecting|could not resolve|dial tcp|no such host|network is unreachable|connection (refused|reset)|timed? ?out/i.test(failure.stderr)) {
