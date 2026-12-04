@@ -157,10 +157,10 @@ export const myTickets = atom({ plugin: 'trailhead', key: 'myTickets' } as const
 export const pendingWork = atom({ plugin: 'trailhead', key: 'pendingWork' } as const, null as number | null)
 // Whether that press waits for the running turn to end (cancellable) or was sent to the host.
 export const pendingPhase = atom({ plugin: 'trailhead', key: 'pendingPhase' } as const, null as 'queued' | 'starting' | null)
-// The newer version the update-check cache reports (#400), re-read on every refresh; null: no button.
 // The held press itself, with the load that owns it: a module reload keeps host state, and the module variable
 // `held` is a cache of this. Every way out of the queue (release, cancel, adoption) goes through a compare-and-set on it.
 export const heldPress = atom({ plugin: 'trailhead', key: 'heldPress' } as const, null as HeldRecord | null)
+// The newer version the update-check cache reports (#400), re-read on every refresh; null: no button.
 export const updateAvailable = atom({ plugin: 'trailhead', key: 'updateAvailable' } as const, null as { latest: string } | null)
 // The version whose update was asked for: from then on the row says a reload or restart is needed, whatever the cache says.
 // Atoms outlive a mod reload, so the value carries the id of the module load that wrote it: another load's is no note (#400).
@@ -226,6 +226,9 @@ let dispatching: { id: number; number: number; isCancelled: boolean; isSent: boo
 // The number of a press between its claim and the choice to hold it or send it.
 let claiming: { number: number; isCancelled: boolean } | null = null
 let pressCount = 0
+// The main turn's end sync of the pin and the active map, still running or done: a press sent at that turn end waits
+// for it before reading the pin, so a repo the session moved to during the turn is the one it sees.
+let turnEndSync: Promise<unknown> = Promise.resolve()
 
 async function readActiveMap($: Dollar): Promise<number | null> {
   const pin = await read($, repoPin)
@@ -772,16 +775,27 @@ async function storeHeld($: Dollar, press: HeldPress) {
 }
 
 // The one ownership token of a held press: a compare-and-set on the stored record, so exactly one party wins.
-// `own` takes the press away from this load (release, cancel), `foreign` takes it over from another load
-// (adoption: the record then names this load), `any` clears it whoever owns it. Null: nothing there, not that
-// owner's, or the version moved on (another party won).
-type HeldOwner = 'own' | 'foreign' | 'any'
+// `own` takes the press away from this load (release, cancel): the record stays, marked taken, so a queued row
+// whose press is being sent never reads as a leftover with no record; `foreign` takes a press over from another
+// load (adoption: the record then names this load); `any` clears a press nobody has taken, whoever holds it;
+// `mine` clears this load's record, taken or not (the end of its own press); `sweep` clears whatever stands.
+// Null: nothing there, not that owner's, already taken, or the version moved on (another party won).
+type HeldOwner = 'own' | 'foreign' | 'any' | 'mine' | 'sweep'
+function nextHeld(owner: HeldOwner, value: HeldRecord): HeldRecord | null | undefined {
+  const isOwn = value.load === LOAD_ID
+  const isTaken = value.isTaken === true
+  if (owner === 'sweep') return null
+  if (owner === 'mine') return isOwn ? null : undefined
+  if (isTaken) return undefined
+  if (owner === 'own') return isOwn ? { ...value, isTaken: true } : undefined
+  return owner === 'foreign' ? (isOwn ? undefined : { ...value, load: LOAD_ID }) : null
+}
+
 async function claimHeld($: Dollar, owner: HeldOwner): Promise<HeldRecord | null> {
   const { value, version } = await $.state.get(HELD)
   if (value == null) return null
-  const isOwn = value.load === LOAD_ID
-  if ((owner === 'own' && !isOwn) || (owner === 'foreign' && isOwn)) return null
-  const next = owner === 'foreign' ? { ...value, load: LOAD_ID } : null
+  const next = nextHeld(owner, value)
+  if (next === undefined) return null
   return (await $.state.set(HELD, next, { ifVersion: version })).isSet ? value : null
 }
 
@@ -793,7 +807,7 @@ async function dropPending($: Dollar) {
   dropping += 1
   try {
     // This load's stored press goes with the row; a press another load owns is its own to clear.
-    await claimHeld($, 'own').catch(err => debug($, `trailhead mod: stored press not cleared: ${String(err)}`))
+    await claimHeld($, 'mine').catch(err => debug($, `trailhead mod: stored press not cleared: ${String(err)}`))
     try {
       await update($, pendingPhase, () => null)
     } finally {
@@ -829,6 +843,7 @@ async function dispatch($: Dollar, press: HeldPress, isStoredAtStart: boolean) {
       before = await $.session.id()
       if (!isUpdate) {
         // Read at the send, not only at the press: a held press may find the session moved or the checkout gone.
+        await turnEndSync
         const place = await placeOf($)
         if ('refusal' in place) return refuse($, press.number, place.refusal)
         args = place.where === 'out' ? `${press.number} ${checkoutArg(place.pin)}` : String(press.number)
@@ -914,6 +929,8 @@ async function cancelQueued($: Dollar, number: number) {
     // The reads above awaited: a press made meanwhile owns the atoms.
     if (!isIdle(1)) return
     // A press stored by a load that has not adopted it yet is cleared with its row; the claim decides against an adopter.
+    // A press its owner has taken is being sent or cancelled by that owner: not this cancel's to drop.
+    if ((await $.state.get(HELD)).value?.isTaken === true) return
     await claimHeld($, 'any')
     await dropPending($)
   } finally {
@@ -957,7 +974,7 @@ async function clearStale($: Dollar) {
     dropping += 1
     try {
       await update($, pendingPhase, () => null)
-      await claimHeld($, 'any')
+      await claimHeld($, 'sweep')
       await $.state.set(PENDING, null, { ifVersion: version })
     } finally {
       dropping -= 1
@@ -993,7 +1010,8 @@ async function takeOver($: Dollar, number: number) {
   const { value } = await $.state.get(HELD)
   // Nothing stored: an older module held it, or its press cannot be told. The row has no owner.
   if (value == null) return dropLeftover($, number)
-  if (value.load === LOAD_ID) return
+  // Taken by a live owner (its release or cancel in flight), or already this load's: no leftover, nothing to adopt.
+  if (value.load === LOAD_ID || value.isTaken === true) return
   const record = await claimHeld($, 'foreign')
   if (record === null) return
   const press = pressOfRecord(record, (pressCount += 1))
@@ -1176,16 +1194,21 @@ export function registerMapPane(on: On) {
 
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     const result = await next(e)
-    // The band's hook marks the turn over; the timer runs after the whole chain, and releases a held press.
+    // The band's hook marks the turn over; the timer runs after the chain, and releases a held press.
     // Scheduled before the awaited reads below: a plugin reload landing during them cancels the pending waits.
+    // The release does not wait for them, but the send does (`turnEndSync`, awaited in dispatch before the pin is read).
     if (e.agentId === undefined) {
       $.clock.after(0, () => {
         releaseHeld($)
         void adoptPending($).catch(err => debug($, `trailhead mod: queued press not adopted: ${String(err)}`))
       })
     }
-    await safeSyncPin($)
-    await safeReadActiveMap($)
+    const synced = (async () => {
+      await safeSyncPin($)
+      await safeReadActiveMap($)
+    })()
+    if (e.agentId === undefined) turnEndSync = synced.catch(() => undefined)
+    await synced
     void requestRefresh($, { isTurnEnd: true })
     return result
   })

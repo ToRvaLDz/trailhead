@@ -124,8 +124,8 @@ declare module 'claude-code' {
       // Whether the pending press waits for the turn to end or has been sent.
       pendingPhase: 'queued' | 'starting' | null
       // The press held for the running turn, kept in host state so a plugin reload does not lose it: `load` is the
-      // module load that owns it, taken over by a compare-and-set claim; null: none held. `latest` rides with `update`.
-      heldPress: { load: string; id: number; verb: 'work' | 'resume' | 'update'; number: number; latest?: string } | null
+      // module load that owns it, taken over by a compare-and-set claim; `isTaken` marks a press its owner is sending or cancelling; null: none held. `latest` rides with `update`.
+      heldPress: { load: string; id: number; verb: 'work' | 'resume' | 'update'; number: number; latest?: string; isTaken?: boolean } | null
       // The newer trailhead the update-check cache reports (null: none), for the panel's update button.
       updateAvailable: { latest: string } | null
       // The version whose update the panel asked for: the note says a reload or restart is needed.

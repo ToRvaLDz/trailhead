@@ -257,6 +257,8 @@ const rig = (on: On, engine?: any) => {
     phases: [] as unknown[],
     // Atom values the engine reports whatever was written (a state a hot reload left); a write clears the key.
     forced: {} as Record<string, unknown>,
+    // Runs once, before the next read of the persisted held press answers (another load acting between two reads).
+    beforeHeldRead: null as (() => void) | null,
     // Answers a compare-and-set on the persisted held press as lost (another instance claimed it first).
     lostHeldCas: false,
     // Runs once, before the next pendingPhase write lands (the row still reads what it read before).
@@ -344,6 +346,11 @@ const rig = (on: On, engine?: any) => {
   const emptied = new Set<string>()
   let clears = 0
   on('state.get', { plugin: 'trailhead' }, async (_$, e, next) => {
+    if (e.key === 'heldPress' && r.beforeHeldRead !== null) {
+      const hook = r.beforeHeldRead
+      r.beforeHeldRead = null
+      hook()
+    }
     const read = await next(e)
     // The forced value carries the store's real version, so a compare-and-set on it behaves as live.
     if (e.key in r.forced) return { value: { value: r.forced[e.key], version: read.value?.version ?? 0 } }
@@ -2400,6 +2407,20 @@ for (const surface of SURFACES) {
     await ui.press({ key: 'work-210' })
     await settle(r)
     expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '210' }])
+  })
+
+  test(`a press its live owner claimed between the adopter's two reads is not dropped as a leftover [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = replaced('work', 209)
+    // The replaced load's dispatch takes the press (the row still reads queued) before the adopter reads it.
+    r.beforeHeldRead = () => (r.forced.heldPress = { ...(r.forced.heldPress as object), isTaken: true })
+    await ui.redraw()
+    await settle(r)
+    expect(r.toasts).toEqual([])
+    expect(r.runs).toEqual([])
+    expect(await textOf(ui, 'queued-209')).toBe('queued')
   })
 
   test(`a press mid-claim in this module is not dropped as a left-over queued row [${surface}]`, async ($, on) => {

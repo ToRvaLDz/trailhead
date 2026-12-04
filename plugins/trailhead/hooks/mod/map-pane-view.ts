@@ -552,7 +552,9 @@ const asideWidth = (a: RowAside | null): number =>
 export type HeldPress = { id: number; verb: 'work' | 'resume'; number: number } | { id: number; verb: 'update'; number: 0; latest: string }
 
 // A held press as host state keeps it, with the module load that owns it (see the `heldPress` atom).
-export type HeldRecord = { load: string; id: number; verb: 'work' | 'resume' | 'update'; number: number; latest?: string }
+// `isTaken`: the owner claimed it to send or cancel it; the record stays (never null) until the owner clears it, so a
+// queued row with no record can only be a leftover.
+export type HeldRecord = { load: string; id: number; verb: 'work' | 'resume' | 'update'; number: number; latest?: string; isTaken?: boolean }
 
 export const recordOf = (press: HeldPress, load: string): HeldRecord =>
   press.verb === 'update' ? { load, id: press.id, verb: 'update', number: 0, latest: press.latest } : { load, id: press.id, verb: press.verb, number: press.number }
