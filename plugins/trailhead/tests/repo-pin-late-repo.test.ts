@@ -26,6 +26,7 @@ test('the pin follows a repo created mid-session although session.repo() still a
   on('session.root', () => ({ value: CWD }))
   // The host's memoized answer: null from the start, even once the repo exists.
   on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: undefined }))
   on('process.run', (_$, e) => {
     const cmd = unscrub(e.argv).join(' ')
     if (cmd === 'git rev-parse --show-toplevel') return isCreated ? out(`${CWD}\n`) : out('', 128)
@@ -55,6 +56,7 @@ test('the git fallback spawns no more than it needs: nothing past a failed rev-p
   on('session.cwd', () => ({ value: CWD }))
   on('session.root', () => ({ value: CWD }))
   on('session.repo', () => ({ value: null }))
+  on('env.get', () => ({ value: undefined }))
   on('process.run', (_$, e) => {
     const cmd = unscrub(e.argv).join(' ')
     spawned.push(cmd)

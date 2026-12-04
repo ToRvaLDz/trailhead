@@ -51,7 +51,7 @@ import {
 import { elsewhereInProgress, myTicketsFromRows, parseLogin, scopeLine } from './my-tickets'
 import { parseUpdateCheck, updateCachePath, updateLabel, updateNote } from './update-view'
 import { checkoutArg, currentRepo, isPinCheckout, isSamePin, pinKey, pinPath, refreshPin, toplevelOf } from './repo-pin'
-import { gitArgv, scrubGitEnv } from './git-env'
+import { gitCmd, scrubbedArgv } from './git-env-probe'
 import { stripHeredocBodies } from './heredoc'
 import { notePressTitle } from './press-title'
 import { isMainTurnRunning } from './turn-state'
@@ -249,13 +249,16 @@ type GhResult = { ok: true; stdout: string } | { ok: false; reason: string }
 // Always run in the pinned repo, so the session's cwd moving out of it never changes what is read.
 // gh resolves {owner}/{repo} through git, so it gets the same scrubbed env as a git call.
 async function gh($: Dollar, pin: RepoPin, args: readonly string[]): Promise<GhResult> {
+  let bin: string | undefined
   try {
-    const out = await $.process.run(scrubGitEnv(['gh', ...args]), { cwd: pin.root, timeoutMs: GH_TIMEOUT_MS })
+    const argv = await scrubbedArgv($, ['gh', ...args])
+    bin = argv[0]
+    const out = await $.process.run(argv, { cwd: pin.root, timeoutMs: GH_TIMEOUT_MS })
     return out.exitCode === 0 ? { ok: true, stdout: out.stdout } : { ok: false, reason: failureReason(out) }
   } catch (error) {
     // A deleted cwd fails the spawn as ENOENT, the same as a missing binary: look before blaming gh.
     const missingRoot = (await $.fs.exists(pin.root).catch(() => true)) ? undefined : pin.root
-    return { ok: false, reason: failureReason({ error, missingRoot }) }
+    return { ok: false, reason: failureReason({ error, missingRoot, bin }) }
   }
 }
 
@@ -687,7 +690,7 @@ async function placeOf($: Dollar): Promise<{ pin: RepoPin; where: 'in' | 'out' }
 // Whether the pinned root still answers as a checkout root, the same test the verb's helper applies.
 async function isCheckoutRoot($: Dollar, root: string): Promise<boolean> {
   try {
-    const out = await $.process.run(gitArgv('rev-parse', '--show-toplevel'), { cwd: root, timeoutMs: 5_000 })
+    const out = await $.process.run(await gitCmd($, ['rev-parse', '--show-toplevel']), { cwd: root, timeoutMs: 5_000 })
     return out.exitCode === 0 && out.stdout.trim() === root
   } catch {
     return false

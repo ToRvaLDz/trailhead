@@ -30,6 +30,7 @@ const setup = (on: any, rig: Rig) => {
   on('session.cwd', () => ({ value: DEAD }))
   on('session.root', () => ({ value: DEAD }))
   on('session.repo', () => ({ value: { root: DEAD, remote: REMOTE, internal: false } }))
+  on('env.get', () => ({ value: undefined }))
   on('process.run', (_$: unknown, e: { argv: string[]; init?: { cwd?: string } }) => {
     rig.calls.push({ argv: [...unscrub(e.argv)], cwd: e.init?.cwd })
     if (e.init?.cwd !== undefined && !rig.alive.has(e.init.cwd)) return { deny: 'spawn git ENOENT' }

@@ -1,4 +1,4 @@
-// Mod side of #349: git spawns go through `env -u <repo-location vars> git ...`
+// Mod side of #349: git spawns go through `env -u <the repo-location vars that are set> git ...`
 // (the mod's process.run cannot delete env), and the name list matches the template's.
 // The mod file is TypeScript: loaded through Node's type stripping (Node >= 22.18);
 // skipped (with an explicit SKIP line) on a Node with no type stripping; any other load error fails.
@@ -25,23 +25,23 @@ if (mod) {
   t('the mod name list equals the template list', () => {
     assert.deepStrictEqual([...mod.GIT_LOCATION_VARS], [...GIT_LOCATION_VARS]);
   });
-  t('gitArgv starts with the env -u wrapper and ends with git args', () => {
-    const argv = mod.gitArgv('-C', '/r', 'status');
-    const gitAt = argv.indexOf('git');
-    assert.strictEqual(argv[0], 'env');
-    assert.deepStrictEqual(argv.slice(gitAt), ['git', '-C', '/r', 'status']);
-    const pairs = argv.slice(1, gitAt);
-    assert.deepStrictEqual(pairs.filter((_, i) => i % 2 === 0), GIT_LOCATION_VARS.map(() => '-u'));
-    assert.deepStrictEqual(pairs.filter((_, i) => i % 2 === 1), [...GIT_LOCATION_VARS]);
+  t('gitArgv is bare with nothing set', () => {
+    assert.deepStrictEqual(mod.gitArgv([], '-C', '/r', 'status'), ['git', '-C', '/r', 'status']);
+  });
+  t('gitArgv wraps only the set names in env -u', () => {
+    const argv = mod.gitArgv(['GIT_DIR', 'GIT_COMMON_DIR'], '-C', '/r', 'status');
+    assert.deepStrictEqual(argv, ['env', '-u', 'GIT_DIR', '-u', 'GIT_COMMON_DIR', 'git', '-C', '/r', 'status']);
   });
   t('scrubGitEnv wraps a gh argv the same way', () => {
-    const argv = mod.scrubGitEnv(['gh', 'api', 'graphql']);
+    assert.deepStrictEqual(mod.scrubGitEnv(['gh', 'api', 'graphql'], []), ['gh', 'api', 'graphql']);
+    const argv = mod.scrubGitEnv(['gh', 'api', 'graphql'], [...GIT_LOCATION_VARS]);
     assert.strictEqual(argv[0], 'env');
     assert.deepStrictEqual(argv.slice(-3), ['gh', 'api', 'graphql']);
+    assert.strictEqual(argv.filter((a) => a === '-u').length, GIT_LOCATION_VARS.length);
   });
   t('the wrapper really drops GIT_DIR (env -u, run for real)', () => {
     const { spawnSync } = require('child_process');
-    const argv = mod.scrubGitEnv([process.execPath, '-p', "'GIT_DIR' in process.env"]);
+    const argv = mod.scrubGitEnv([process.execPath, '-p', "'GIT_DIR' in process.env"], ['GIT_DIR']);
     const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8', env: { ...process.env, GIT_DIR: '/x' } });
     assert.strictEqual(r.stdout.trim(), 'false');
   });
@@ -54,9 +54,16 @@ t('no mod file spawns git without the wrapper', () => {
   }
 });
 
+t('the probe asks for exactly GIT_LOCATION_VARS, as string literals, in order', () => {
+  const src = fs.readFileSync(path.join(modDir, 'git-env-probe.ts'), 'utf8');
+  const asked = [...src.matchAll(/\$\.env\.get\('([A-Z_]+)'\)/g)].map((m) => m[1]);
+  assert.deepStrictEqual(asked, [...GIT_LOCATION_VARS]);
+  assert.ok(!/\$\.env\.get\((?!')/.test(src), 'a non-literal env name is refused by claude plugin validate');
+});
+
 t('map-pane gh calls are wrapped', () => {
   const src = fs.readFileSync(path.join(modDir, 'map-pane.tsx'), 'utf8');
-  assert.ok(src.includes("scrubGitEnv(['gh', ...args])"));
+  assert.ok(src.includes("scrubbedArgv($, ['gh', ...args])"));
 });
 
 console.log(`${passed} passed${mod ? '' : ' (type stripping unavailable: wrapper checks skipped)'}`);

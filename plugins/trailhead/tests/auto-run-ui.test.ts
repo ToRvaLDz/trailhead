@@ -47,6 +47,7 @@ const rig = (on: On) => {
   on('clock.now', () => (r.clockDown ? { deny: 'no clock' } : { value: r.now }))
   on('session.cwd', () => ({ value: r.cwd }))
   on('session.id', () => ({ value: SESSION }))
+  on('env.get', () => ({ value: undefined }))
   on('process.run', (_$, e) => {
     const line = unscrub(e.argv).join(' ')
     r.runs.push(line)
