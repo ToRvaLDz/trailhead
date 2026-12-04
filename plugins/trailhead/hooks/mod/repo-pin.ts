@@ -81,6 +81,13 @@ const comparableRoot = (path: string): string => {
 // Whether two roots name the same checkout, whatever the separators, trailing separators or drive-letter case.
 export const sameRoot = (a: string, b: string): boolean => comparableRoot(a) === comparableRoot(b)
 
+// Whether `path` is `root` itself or sits inside it, compared like sameRoot (separators, drive-letter case).
+export const isInsideRoot = (root: string, path: string): boolean => {
+  const r = comparableRoot(root)
+  const p = comparableRoot(path)
+  return p === r || p.startsWith(r.endsWith('/') ? r : `${r}/`)
+}
+
 // The filesystem root a path lives under, for a probe that must not spawn inside the path itself: its drive
 // (`C:/`) on Windows, `/` elsewhere.
 export const fsRootOf = (path: string): string => {

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { checkoutArg, fsRootOf, isAbsoluteRoot, isPinCheckout, isSamePin, nextPin, parentOf, pinOf, pinPath, remoteId, repoFromGit, sameRoot } from '../hooks/mod/repo-pin'
+import { checkoutArg, fsRootOf, isAbsoluteRoot, isInsideRoot, isPinCheckout, isSamePin, nextPin, parentOf, pinOf, pinPath, remoteId, repoFromGit, sameRoot } from '../hooks/mod/repo-pin'
 
 const repo = (remote: string | null, root = '/repo') => ({ root, remote })
 const GH = { host: 'github.com', slug: 'o/r' }
@@ -191,4 +191,13 @@ test('nextPin keeps the current pin when the checkout only differs by separators
   const current = { root: 'C:\\x', ...GH }
   expect(nextPin(current, repo('git@github.com:o/r.git', 'C:\\x'), 'C:/x')).toBe(current)
   expect(nextPin(current, repo('git@github.com:o/r.git', 'C:\\x'), 'C:/y')).toEqual({ root: 'C:/y', ...GH })
+})
+
+test('isInsideRoot takes the root itself or a path below it, separator and drive-case folded', () => {
+  expect(isInsideRoot('C:\\a\\r-t5', 'C:/a/r-t5/.git')).toBe(true)
+  expect(isInsideRoot('c:/a/r-t5', 'C:\\a\\r-t5')).toBe(true)
+  expect(isInsideRoot('C:/a/r-t5', 'C:/a/r-t50/.git')).toBe(false)
+  expect(isInsideRoot('/a/r', '/a/r/.git')).toBe(true)
+  expect(isInsideRoot('/a/r', '/a/rx/.git')).toBe(false)
+  expect(isInsideRoot('C:/', 'C:/a/.git')).toBe(true)
 })

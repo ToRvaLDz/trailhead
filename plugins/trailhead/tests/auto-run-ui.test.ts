@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { posixPath } from './posix-path'
 import { unscrub } from './unscrub'
 
-import { resetAutoRun } from '../hooks/mod/auto-run'
+import { candidatesOf, resetAutoRun } from '../hooks/mod/auto-run'
 import { resetLocate } from '../hooks/mod/work-state-locate'
 
 const SESSION = 'sess-A'
@@ -445,4 +445,11 @@ test('the hint is hidden once no run member is left', async ($, on) => {
   await refresh($)
   expect(last(r)).toBeUndefined()
   expect(await band($)).toBeUndefined()
+})
+
+test('candidatesOf dedups roots by sameRoot: separators, trailing separators, drive-letter case', () => {
+  const listed = [{ path: 'c:/a/r', branch: null }, { path: 'C:/a/r-t5', branch: 'refs/heads/trailhead/t5' }]
+  const got = candidatesOf('C:\\a\\r', 'C:/a/r/', listed, ['c:\\a\\r-t5'])
+  expect(got.map(c => c.where.kind)).toEqual(['main', 'worktree'])
+  expect(got[0].path).toBe('C:\\a\\r')
 })

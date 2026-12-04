@@ -8,7 +8,7 @@ import { gitCmd } from './git-env-probe'
 import { GH_TIMEOUT_MS, MIN_REFRESH_MS } from './map-pane'
 import { aggregateRun, isRunMember, nextRunAfterFailure, parseRunCounts, parseRunScope, runCountsArgs, slotTicket } from './auto-run-view'
 import type { Where } from './auto-run-view'
-import { pinKey } from './repo-pin'
+import { isInsideRoot, pinKey, sameRoot } from './repo-pin'
 import { listSiblings, listWorktreeBranches, readAt, trim } from './work-state-locate'
 import { isMissing, parseWorkState } from './work-state-view'
 
@@ -53,8 +53,8 @@ async function cloneOnBranch($: EngineInterface, dir: string, ticket: number): P
   try {
     const g = await git(['rev-parse', '--absolute-git-dir'])
     if (g.exitCode !== 0) return false
-    const gitDir = trim(g.stdout.trim())
-    if (gitDir !== dir && !gitDir.startsWith(`${dir}/`)) return false
+    // Git prints `C:/a/r/.git` where the slot dir may be `C:\a\r`: compare without separators and drive case.
+    if (!isInsideRoot(dir, g.stdout.trim())) return false
     const b = await git(['symbolic-ref', '--quiet', 'HEAD'])
     return b.exitCode === 0 && b.stdout.trim() === `refs/heads/trailhead/t${ticket}`
   } catch {
@@ -65,9 +65,9 @@ async function cloneOnBranch($: EngineInterface, dir: string, ticket: number): P
 type Candidate = { path: string; where: Where | { kind: 'sibling'; ticket: number } }
 
 // Un checkout alla volta, senza doppioni: vince la grafia di git, il main e il pin contano come main.
-const candidatesOf = (main: string, pinned: string, listed: readonly { path: string; branch: string | null }[], siblings: readonly string[]): Candidate[] => {
+export const candidatesOf = (main: string, pinned: string, listed: readonly { path: string; branch: string | null }[], siblings: readonly string[]): Candidate[] => {
   const all: Candidate[] = [{ path: trim(main), where: { kind: 'main' } }]
-  if (trim(pinned) !== trim(main)) all.push({ path: trim(pinned), where: { kind: 'main' } })
+  if (!sameRoot(pinned, main)) all.push({ path: trim(pinned), where: { kind: 'main' } })
   for (const w of listed) {
     const ticket = slotTicket(w.branch)
     if (ticket !== null) all.push({ path: trim(w.path), where: { kind: 'worktree', ticket } })
@@ -76,7 +76,7 @@ const candidatesOf = (main: string, pinned: string, listed: readonly { path: str
     const ticket = Number(/-t(\d+)$/.exec(path)?.[1])
     if (ticket > 0) all.push({ path: trim(path), where: { kind: 'sibling', ticket } })
   }
-  return all.filter((c, i) => all.findIndex(o => o.path === c.path) === i)
+  return all.filter((c, i) => all.findIndex(o => sameRoot(o.path, c.path)) === i)
 }
 
 type Scan = { ok: true; run: AutoRun | null } | { ok: false }
