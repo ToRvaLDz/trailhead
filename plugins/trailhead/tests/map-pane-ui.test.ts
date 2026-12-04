@@ -2494,6 +2494,22 @@ for (const surface of SURFACES) {
     expect(r.runs).toEqual([{ command: 'clear', args: '' }, { command: 'trailhead:work', args: '209' }])
   })
 
+  test(`a cancel that loses the claim to another adopter leaves the row to it, never cleared with the press sent [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.forced = replaced('work', 209)
+    await ui.redraw()
+    // Another load adopts between the cancel's read of the stored press and its claim.
+    r.lostHeldCas = true
+    await ui.press({ key: 'cancel-209' })
+    await settle(r)
+    expect(r.runs).toEqual([])
+    expect(r.toasts).toEqual([])
+    expect(r.forced.pendingWork).toBe(209)
+    expect(await textOf(ui, 'queued-209')).toBe('queued')
+  })
+
   test(`a press mid-claim in this module is not dropped as a left-over queued row [${surface}]`, async ($, on) => {
     const r = rig(on, $)
     await $.session.start(START)

@@ -928,10 +928,12 @@ async function cancelQueued($: Dollar, number: number) {
     if ((await read($, pendingPhase)) !== 'queued' || (await read($, pendingWork)) !== number) return
     // The reads above awaited: a press made meanwhile owns the atoms.
     if (!isIdle(1)) return
-    // A press stored by a load that has not adopted it yet is cleared with its row; the claim decides against an adopter.
     // A press its owner has taken is being sent or cancelled by that owner: not this cancel's to drop.
-    if ((await $.state.get(HELD)).value?.isTaken === true) return watchTaken($, number)
-    await claimHeld($, 'any')
+    const { value } = await $.state.get(HELD)
+    if (value?.isTaken === true) return watchTaken($, number)
+    // A press stored by a load that has not adopted it yet is cleared with its row; the claim decides against an
+    // adopter, and a lost claim leaves the row (and the press) to the winner. No record at all: a leftover, cleared.
+    if (value != null && (await claimHeld($, 'any')) === null) return
     await dropPending($)
   } finally {
     dropping -= 1
@@ -1028,9 +1030,14 @@ const TAKEN_RECHECK_MS = 2_000
 let isWatching = false
 async function watchTaken($: Dollar, number: number) {
   if (isWatching) return
-  const { version } = await $.state.get(HELD)
   isWatching = true
-  $.clock.after(TAKEN_RECHECK_MS, () => void recheckTaken($, number, version).finally(() => (isWatching = false)))
+  try {
+    const { version } = await $.state.get(HELD)
+    $.clock.after(TAKEN_RECHECK_MS, () => void recheckTaken($, number, version).finally(() => (isWatching = false)))
+  } catch (err) {
+    isWatching = false
+    debug($, `trailhead mod: taken press not watched: ${String(err)}`)
+  }
 }
 
 async function recheckTaken($: Dollar, number: number, version: number) {
