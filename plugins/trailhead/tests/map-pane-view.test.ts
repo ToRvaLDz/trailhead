@@ -284,6 +284,21 @@ test('failureReason blames the folder, not gh, when the checkout is gone', () =>
   expect(failureReason({ error })).toBe('gh not installed')
 })
 
+test('failureReason names the binary that failed to spawn', () => {
+  const error = Object.assign(new Error('spawn env ENOENT'), { code: 'ENOENT' })
+  expect(failureReason({ error, bin: 'env' })).toBe('env not installed')
+  expect(failureReason({ error, bin: 'git' })).toBe('git not installed')
+  expect(failureReason({ error, bin: 'gh' })).toBe('gh not installed')
+  expect(failureReason({ error, bin: 'env', missingRoot: '/work/r-t5' })).toBe('checkout not found: /work/r-t5')
+})
+
+test('failureReason maps the env exit 127 to the wrapped binary', () => {
+  expect(failureReason({ exitCode: 127, stderr: "env: 'gh': No such file or directory\n" })).toBe('gh not installed')
+  expect(failureReason({ exitCode: 127, stderr: 'env: gh: No such file or directory' })).toBe('gh not installed')
+  expect(failureReason({ exitCode: 127, stderr: 'boom' })).toBe('gh failed (exit 127)')
+  expect(failureReason({ exitCode: 1, stderr: "env: 'gh': No such file or directory" })).toBe('gh failed (exit 1)')
+})
+
 test('failureReason names one short cause', () => {
   expect(failureReason({ error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }) })).toBe('gh not installed')
   expect(failureReason({ error: new Error('spawn gh ENOENT') })).toBe('gh not installed')

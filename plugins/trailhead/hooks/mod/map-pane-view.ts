@@ -16,7 +16,8 @@ export type TicketGroups = {
   blocked: readonly PaneTicket[]
 }
 // `missingRoot`: the folder `gh` was to run in, when it no longer exists (a spawn there fails like a missing binary).
-export type Failure = { error: unknown; missingRoot?: string } | { exitCode: number; stderr: string }
+// `bin`: the spawned argv[0] (`env` when wrapped, `gh` when absent), the binary an ENOENT is about.
+export type Failure = { error: unknown; missingRoot?: string; bin?: string } | { exitCode: number; stderr: string }
 export type RefreshDecision = { run: true } | { run: false; waitMs: number }
 
 // The most rows one `gh issue list` is asked for.
@@ -432,10 +433,13 @@ export const failureReason = (failure: Failure): string => {
   if ('error' in failure) {
     if (failure.missingRoot !== undefined) return `checkout not found: ${failure.missingRoot}`
     const text = errorText(failure.error)
-    if (/ENOENT|not found/i.test(text)) return 'gh not installed'
+    if (/ENOENT|not found/i.test(text)) return `${failure.bin ?? 'gh'} not installed`
     if (/timed? ?out/i.test(text)) return 'offline: cannot reach GitHub'
     return 'gh failed (did not finish)'
   }
+  // `env -u ... <bin>` exits 127 when <bin> is missing: GNU quotes the name, BSD does not.
+  const wrapped = failure.exitCode === 127 ? /^env: '?([^':\s]+)'?: No such file or directory/m.exec(failure.stderr) : null
+  if (wrapped !== null) return `${wrapped[1]} not installed`
   if (/gh auth login|not logged in|authentication/i.test(failure.stderr)) return 'gh not authenticated (run gh auth login)'
   if (/error connecting|could not resolve|dial tcp|no such host|network is unreachable|connection (refused|reset)|timed? ?out/i.test(failure.stderr)) {
     return 'offline: cannot reach GitHub'
