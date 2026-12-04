@@ -88,14 +88,14 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
 const CONFIG_REL = path.join('.trailhead', 'config.json');
-const ROSTER = ['claude', 'gemini', 'codex', 'qwen', 'kimi', 'agy', 'opencode', 'cursor-agent', 'coderabbit'];
+const ROSTER = ['claude', 'codex', 'qwen', 'kimi', 'agy', 'opencode', 'cursor-agent', 'coderabbit'];
 const DEFAULT_ROUNDS = 2;
 const CEILING = 5;
 const HOSTS = ['claude', 'codex'];
 const CHOICES = ['config', '1', '2', '3', 'until'];
 const VALUED = { ask: ['repo', 'host'], round: ['choice', 'configured', 'history'], budget: ['repo', 'reviewer', 'prompt'], overflow: ['output', 'prompt'], run: ['output', 'timeout'] };
 // Default context windows in tokens; any other reviewer name gets FALLBACK_WINDOW.
-const CONTEXT_WINDOWS = { claude: 200000, gemini: 1000000, codex: 272000, qwen: 256000, kimi: 256000, agy: 1000000, opencode: 128000, 'cursor-agent': 128000, coderabbit: 128000 };
+const CONTEXT_WINDOWS = { claude: 200000, codex: 272000, qwen: 256000, kimi: 256000, agy: 1000000, opencode: 128000, 'cursor-agent': 128000, coderabbit: 128000 };
 const FALLBACK_WINDOW = 128000;
 const MAX_WINDOW = 10000000;
 const CAP_RATIO = 0.65;

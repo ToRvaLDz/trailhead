@@ -61,7 +61,7 @@ const values = (r) => r.json.options.map((o) => o.value);
 // --- ask: skip ---------------------------------------------------------------
 {
   const s = setup({}, null);
-  const r = ask(s, ['codex', 'gemini']);
+  const r = ask(s, ['codex', 'qwen']);
   ok('ask: plan_review unset is skip off', r.code === 0 && r.json.status === 'skip' && r.json.reason === 'off' && r.json.configured === 2);
   s.done();
 }
@@ -87,18 +87,18 @@ const values = (r) => r.json.options.map((o) => o.value);
 // --- ask: roster resolution --------------------------------------------------
 {
   const s = setup({ plan_review: 'on' }, null);
-  const r = ask(s, ['claude', 'codex', 'gemini', 'agy', 'cursor-agent', 'not-in-roster']);
-  ok('ask: on resolves the whole roster minus the host, in roster order', r.json.status === 'ask' && JSON.stringify(r.json.reviewers) === JSON.stringify(['gemini', 'codex', 'agy', 'cursor-agent']));
+  const r = ask(s, ['claude', 'codex', 'qwen', 'agy', 'cursor-agent', 'not-in-roster']);
+  ok('ask: on resolves the whole roster minus the host, in roster order', r.json.status === 'ask' && JSON.stringify(r.json.reviewers) === JSON.stringify(['codex', 'qwen', 'agy', 'cursor-agent']));
   ok('ask: on ignores binaries outside the roster', !r.json.reviewers.includes('not-in-roster') && r.json.unknown.length === 0);
   ok('ask: reports the configured count', r.json.configured === 2);
   s.done();
 }
 {
-  const s = setup({ plan_review: 'codex, gemini' }, null);
-  const r = ask(s, ['codex', 'gemini', 'qwen']);
-  ok('ask: a comma list restricts the candidates', JSON.stringify(r.json.reviewers) === JSON.stringify(['codex', 'gemini']));
-  const only = ask(s, ['gemini']);
-  ok('ask: a listed CLI that is not installed is not counted', JSON.stringify(only.json.reviewers) === '["gemini"]' && only.json.unknown.length === 0);
+  const s = setup({ plan_review: 'codex, qwen' }, null);
+  const r = ask(s, ['codex', 'qwen', 'opencode']);
+  ok('ask: a comma list restricts the candidates', JSON.stringify(r.json.reviewers) === JSON.stringify(['codex', 'qwen']));
+  const only = ask(s, ['qwen']);
+  ok('ask: a listed CLI that is not installed is not counted', JSON.stringify(only.json.reviewers) === '["qwen"]' && only.json.unknown.length === 0);
   s.done();
 }
 
@@ -222,12 +222,12 @@ const values = (r) => r.json.options.map((o) => o.value);
 // --- ask: real PATH scan -----------------------------------------------------
 {
   const bin = tmp();
-  fs.writeFileSync(path.join(bin, 'gemini'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'qwen'), '#!/bin/sh\n', { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'qwen'), '#!/bin/sh\n', { mode: 0o644 });
   fs.mkdirSync(path.join(bin, 'codex'));
   const s = setup({ plan_review: 'on' }, null);
   const r = run(['ask', '--repo', s.root], { env: { CLAUDE_CONFIG_DIR: s.gdir, PATH: bin }, kimiHelp: () => null });
-  ok('path: the default scan finds executable files only', r.json.status === 'ask' && JSON.stringify(r.json.reviewers) === '["gemini"]');
+  ok('path: the default scan finds executable files only', r.json.status === 'ask' && JSON.stringify(r.json.reviewers) === '["qwen"]');
   s.done();
   rm(bin);
 }
@@ -302,10 +302,10 @@ ok('round: output is one status ok JSON line with the round count', round([[c('a
 {
   const s = setup({ plan_review: 'on' }, null);
   const bin = tmp();
-  fs.writeFileSync(path.join(bin, 'gemini'), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'qwen'), '#!/bin/sh\n', { mode: 0o755 });
   const res = spawnSync(process.execPath, [scriptPath, 'ask', '--repo', s.root], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: s.gdir, PATH: bin } });
   const j = JSON.parse(res.stdout.trim());
-  ok('e2e: ask prints one JSON line and exits 0', res.status === 0 && j.status === 'ask' && JSON.stringify(j.reviewers) === '["gemini"]' && j.options.length === 4);
+  ok('e2e: ask prints one JSON line and exits 0', res.status === 0 && j.status === 'ask' && JSON.stringify(j.reviewers) === '["qwen"]' && j.options.length === 4);
   const dir = tmp();
   const file = path.join(dir, 'h.json');
   fs.writeFileSync(file, JSON.stringify([[c('a')]]));
@@ -346,11 +346,11 @@ function budget(s, reviewer, n, extra = {}, name) {
   ok('budget: tokens === cap + 1 is skip', over.json.tokens === 130001 && over.json.decision === 'skip');
   ok('budget: skip carries a reason naming estimated tokens, cap and window', /130001/.test(over.json.reason) && /130000/.test(over.json.reason) && /200000/.test(over.json.reason) && !('pointer' in over.json));
   ok('budget: skip wins over file', over.json.bytes > 102400 && over.json.decision === 'skip');
-  const f = budget(s, 'gemini', 200000);
+  const f = budget(s, 'qwen', 200000);
   ok('budget: file carries the pointer to the absolute prompt path', f.json.decision === 'file' && f.json.pointer === 'Read the complete review brief in ' + f.file + ' and answer it exactly as it asks.');
-  const sp = budget(s, 'gemini', 200000, {}, 'my brief.md');
+  const sp = budget(s, 'qwen', 200000, {}, 'my brief.md');
   ok('budget: a pointer keeps a path with spaces whole', sp.file.includes(' ') && sp.json.pointer === 'Read the complete review brief in ' + sp.file + ' and answer it exactly as it asks.');
-  const windows = { claude: 200000, gemini: 1000000, codex: 272000, qwen: 256000, kimi: 256000, agy: 1000000, opencode: 128000, 'cursor-agent': 128000, coderabbit: 128000 };
+  const windows = { claude: 200000, codex: 272000, qwen: 256000, kimi: 256000, agy: 1000000, opencode: 128000, 'cursor-agent': 128000, coderabbit: 128000 };
   for (const [name, w] of Object.entries(windows)) {
     const r2 = budget(s, name, 10);
     ok('budget: default window for ' + name + ' is ' + w, r2.json.window === w && r2.json.cap === Math.floor(w * 0.65));
@@ -360,10 +360,10 @@ function budget(s, reviewer, n, extra = {}, name) {
   s.done();
 }
 {
-  const s = setup({ 'plan_review.context': { codex: 1000 } }, { 'plan_review.context': { gemini: 5000, codex: 2000 } });
+  const s = setup({ 'plan_review.context': { codex: 1000 } }, { 'plan_review.context': { qwen: 5000, codex: 2000 } });
   const c1 = budget(s, 'codex', 10);
   ok('budget: the project window wins for a CLI both layers name', c1.json.window === 1000 && c1.json.cap === 650 && c1.json.windowSource === 'config');
-  const g1 = budget(s, 'gemini', 10);
+  const g1 = budget(s, 'qwen', 10);
   ok('budget: a CLI only the global layer names is honoured', g1.json.window === 5000 && g1.json.windowSource === 'config');
   ok('budget: a CLI neither layer names keeps the default', budget(s, 'claude', 10).json.windowSource === 'default');
   const sk = budget(s, 'codex', 2000);
@@ -465,7 +465,7 @@ function overflow(text, brief) {
 {
   const s = setup({}, null);
   const p = promptFile(200000, 'brief.md');
-  const res = spawnSync(process.execPath, [scriptPath, 'budget', '--repo', s.root, '--reviewer', 'gemini', '--prompt', p.file], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: s.gdir } });
+  const res = spawnSync(process.execPath, [scriptPath, 'budget', '--repo', s.root, '--reviewer', 'qwen', '--prompt', p.file], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: s.gdir } });
   const j = JSON.parse(res.stdout.trim());
   ok('e2e: budget prints one JSON line with the file decision and exits 0', res.status === 0 && j.decision === 'file' && j.pointer.includes(p.file));
   const huge = promptFile(500000);
