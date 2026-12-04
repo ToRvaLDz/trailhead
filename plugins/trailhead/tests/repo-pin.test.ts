@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { checkoutArg, isPinCheckout, isSamePin, nextPin, pinOf, pinPath, remoteId, repoFromGit } from '../hooks/mod/repo-pin'
+import { checkoutArg, fsRootOf, isAbsoluteRoot, isPinCheckout, isSamePin, nextPin, parentOf, pinOf, pinPath, remoteId, repoFromGit } from '../hooks/mod/repo-pin'
 
 const repo = (remote: string | null, root = '/repo') => ({ root, remote })
 const GH = { host: 'github.com', slug: 'o/r' }
@@ -110,6 +110,31 @@ test('repoFromGit keeps a repo with no origin remote unpinned, so the last pin s
   const repo = repoFromGit({ exitCode: 0, stdout: '/w/q\n' }, { exitCode: 2, stdout: '' })
   expect(repo).toEqual({ root: '/w/q', remote: null })
   expect(nextPin(current, repo)).toBe(current)
+})
+
+test('repoFromGit accepts a Windows toplevel, as git prints it there (C:/...)', () => {
+  expect(repoFromGit({ exitCode: 0, stdout: 'C:/Users/me/p\n' }, { exitCode: 0, stdout: 'git@github.com:o/p.git\n' })).toEqual({ root: 'C:/Users/me/p', remote: 'git@github.com:o/p.git' })
+  expect(repoFromGit({ exitCode: 0, stdout: 'd:\\work\\p\n' }, null)).toEqual({ root: 'd:\\work\\p', remote: null })
+})
+
+test('isAbsoluteRoot accepts POSIX, drive-letter and UNC roots, and nothing relative', () => {
+  for (const path of ['/', '/w/p', 'C:/', 'C:/Users/p', 'c:\\p', '//server/share/p', '\\\\server\\share']) expect(isAbsoluteRoot(path)).toBe(true)
+  for (const path of ['', 'p', './p', '../p', 'C:', 'C:p', '\\p', 'fatal: not a git repository']) expect(isAbsoluteRoot(path)).toBe(false)
+})
+
+test('fsRootOf gives the root a probe spawns from: the drive on Windows, / elsewhere', () => {
+  expect(fsRootOf('/w/p')).toBe('/')
+  expect(fsRootOf('C:/Users/p')).toBe('C:/')
+  expect(fsRootOf('d:\\work\\p')).toBe('d:/')
+})
+
+test('parentOf climbs a POSIX or a Windows path and stops at its root', () => {
+  expect(parentOf('/w/p')).toBe('/w')
+  expect(parentOf('/w/p/')).toBe('/w')
+  expect(parentOf('/p')).toBe('/')
+  expect(parentOf('C:/Users/p')).toBe('C:/Users')
+  expect(parentOf('C:/p')).toBe('C:/')
+  expect(parentOf('C:\\work\\p')).toBe('C:\\work')
 })
 
 const fromBase64url = (token: string): string => {

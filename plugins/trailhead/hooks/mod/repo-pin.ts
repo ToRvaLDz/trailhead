@@ -62,6 +62,27 @@ export const checkoutArg = (pin: RepoPin): string => `--in=${base64url(pin.root)
 // A repo-relative path under the pinned root, absolute whatever the session cwd is.
 export const pinPath = (pin: RepoPin, relative: string): string => `${pin.root.replace(/\/+$/, '')}/${relative}`
 
+// An absolute root as git or the host prints it: POSIX `/...`, a Windows drive `C:/...` or `C:\...` (what
+// `git rev-parse --show-toplevel` prints there, #429), or a UNC `//server/...` / `\\server\...`. A drive-relative
+// `C:p` or a rooted-on-current-drive `\p` is not: it depends on where the process stands.
+const ABSOLUTE_ROOT = /^(?:\/|\\\\|[A-Za-z]:[\\/])/
+export const isAbsoluteRoot = (path: string): boolean => ABSOLUTE_ROOT.test(path)
+
+// The filesystem root a path lives under, for a probe that must not spawn inside the path itself: its drive
+// (`C:/`) on Windows, `/` elsewhere.
+export const fsRootOf = (path: string): string => {
+  const drive = /^([A-Za-z]:)[\\/]/.exec(path)
+  return drive === null ? '/' : `${drive[1]}/`
+}
+
+// The folder a path sits in, either separator, never climbing past its root (`/`, `C:/`).
+export const parentOf = (path: string): string => {
+  const trimmed = path.replace(/[\\/]+$/, '')
+  const cut = trimmed.replace(/[\\/][^\\/]*$/, '')
+  if (cut === trimmed) return fsRootOf(path)
+  return /^[A-Za-z]:$/.test(cut) ? `${cut}/` : cut === '' ? '/' : cut
+}
+
 // Same {plugin, key} as the copies the pane declares: the module scan wants the atom spelled in the file that uses it.
 export const repoPin = atom({ plugin: 'trailhead', key: 'repoPin' } as const, null as RepoPin | null)
 
@@ -75,7 +96,7 @@ export async function toplevelOf($: EngineInterface): Promise<string | null> {
   try {
     const out = await $.process.run(await gitCmd($, ['rev-parse', '--show-toplevel']), { cwd: await $.session.cwd(), timeoutMs: 5_000 })
     const top = out.stdout.trim()
-    return out.exitCode === 0 && top.startsWith('/') ? top : null
+    return out.exitCode === 0 && isAbsoluteRoot(top) ? top : null
   } catch {
     return null
   }
@@ -87,7 +108,7 @@ export async function toplevelOf($: EngineInterface): Promise<string | null> {
 type GitOut = { exitCode: number; stdout: string }
 export const repoFromGit = (top: GitOut | null, origin: GitOut | null): RepoRead | null => {
   const root = top !== null && top.exitCode === 0 ? top.stdout.trim() : ''
-  if (!root.startsWith('/')) return null
+  if (!isAbsoluteRoot(root)) return null
   const remote = origin !== null && origin.exitCode === 0 ? origin.stdout.trim() : ''
   return { root, remote: remote === '' ? null : remote }
 }
@@ -144,15 +165,15 @@ async function isServed($: EngineInterface, host: string, cwd: string): Promise<
 // The pinned checkout deleted under the session (a finished worktree, a removed clone): the pin moves to a live
 // checkout of the same repo (#347). Preferred in order: the main working tree, another worktree, the sibling
 // clone itself. Candidates are the repo's root as the host knows it and the folders beside the dead root; every
-// probe is `git -C <path>` from `/`, never a spawn in the dead directory. null when nothing is left.
+// probe is `git -C <path>` from the filesystem root it lives under, never a spawn in the dead directory. null when
+// nothing is left.
 const MAX_SIBLINGS = 100
-const parentOf = (path: string): string => path.replace(/\/+$/, '').replace(/\/[^/]*$/, '') || '/'
 
 async function checkoutOf($: EngineInterface, path: string, key: string): Promise<string | null> {
   try {
-    const run = async (args: string[]) => $.process.run(await gitCmd($, ['-C', path, ...args]), { cwd: '/', timeoutMs: 5_000 })
+    const run = async (args: string[]) => $.process.run(await gitCmd($, ['-C', path, ...args]), { cwd: fsRootOf(path), timeoutMs: 5_000 })
     const top = await run(['rev-parse', '--show-toplevel'])
-    if (top.exitCode !== 0 || !top.stdout.trim().startsWith('/')) return null
+    if (top.exitCode !== 0 || !isAbsoluteRoot(top.stdout.trim())) return null
     const origin = await run(['remote', 'get-url', 'origin'])
     const id = remoteId(origin.exitCode === 0 ? origin.stdout : null)
     return id !== null && `${id.host}/${id.slug}` === key ? top.stdout.trim() : null
@@ -195,7 +216,7 @@ async function liveCheckout($: EngineInterface, pin: RepoPin): Promise<string | 
     // The seed's own worktree list names the main tree first, then the others.
     const listed = await (async () => {
       try {
-        return await $.process.run(await gitCmd($, ['-C', top, 'worktree', 'list', '--porcelain']), { cwd: '/', timeoutMs: 5_000 })
+        return await $.process.run(await gitCmd($, ['-C', top, 'worktree', 'list', '--porcelain']), { cwd: fsRootOf(top), timeoutMs: 5_000 })
       } catch {
         return null
       }
