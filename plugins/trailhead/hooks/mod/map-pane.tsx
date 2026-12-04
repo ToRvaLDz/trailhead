@@ -1059,11 +1059,12 @@ export function registerMapPane(on: On) {
 
   on('turn.complete', { reason: ['answer', 'aborted', 'refusal', 'error'] }, async ($, e, next) => {
     const result = await next(e)
+    // The band's hook marks the turn over; the timer runs after the whole chain, and releases a held press.
+    // Scheduled before the awaited reads below: a plugin reload landing during them cancels the pending waits.
+    if (e.agentId === undefined) $.clock.after(0, () => releaseHeld($))
     await safeSyncPin($)
     await safeReadActiveMap($)
     void requestRefresh($, { isTurnEnd: true })
-    // The band's hook marks the turn over; the timer runs after the whole chain, and releases a held press.
-    if (e.agentId === undefined) $.clock.after(0, () => releaseHeld($))
     return result
   })
 
