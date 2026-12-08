@@ -44,7 +44,7 @@ const NO_GLOBAL = path.join(SCRATCH, 'no-global');
 fs.mkdirSync(NO_GLOBAL);
 
 // --- unit: constants ---
-eq('guard order is fixed', GUARD_ORDER, ['commit', 'secret', 'install', 'search', 'body', 'labels', 'test', 'outward']);
+eq('guard order is fixed', GUARD_ORDER, ['commit', 'secret', 'install', 'search', 'body', 'canvas-link', 'labels', 'test', 'outward']);
 eq('outward runs last', GUARD_ORDER[GUARD_ORDER.length - 1], 'outward');
 ok('freshness window is 5s', MOD_GUARDS_FRESH_MS === 5000);
 
@@ -61,10 +61,10 @@ for (const bad of ['commit', '@123', 'commit@abc', ',@1', '', undefined, 'commit
 eq('unknown names are ignored', [...parseModGuards(`commit,bogus@${NOW}`, NOW)], ['commit']);
 
 // --- unit: parseGuardsArg ---
-eq('no --guards -> all eight', parseGuardsArg([]), GUARD_ORDER);
+eq('no --guards -> all nine', parseGuardsArg([]), GUARD_ORDER);
 eq('valid subset keeps canonical order', parseGuardsArg(['--guards=body,commit']), ['commit', 'body']);
-eq('empty --guards -> all eight', parseGuardsArg(['--guards=']), GUARD_ORDER);
-eq('malformed --guards -> all eight', parseGuardsArg(['--guards=commit,,body']), GUARD_ORDER);
+eq('empty --guards -> all nine', parseGuardsArg(['--guards=']), GUARD_ORDER);
+eq('malformed --guards -> all nine', parseGuardsArg(['--guards=commit,,body']), GUARD_ORDER);
 eq('any unknown name invalidates the whole list', parseGuardsArg(['--guards=commit,secert']), GUARD_ORDER);
 eq('outward is selectable', parseGuardsArg(['--guards=outward,commit']), ['commit', 'outward']);
 
@@ -209,9 +209,9 @@ for (const [name, cmd, ev] of [
 
     for (const bad of ['--guards=', '--guards=commit,secert', '--guards=commit,,body']) {
       const r = runHook(BAD_INSTALL, { hook, args: [bad] });
-      eq(`${bad}: falls back to all eight (install blocks)`, r.code, 2);
+      eq(`${bad}: falls back to all nine (install blocks)`, r.code, 2);
       const clean = runHook('git status', { hook, args: [bad] });
-      ok(`${bad}: all eight are selected (the missing search module is reported)`, /search/.test(clean.err));
+      ok(`${bad}: all nine are selected (the missing search module is reported)`, /search/.test(clean.err));
     }
 
     const missing = runHook(`${BAD_BODY} && ${BAD_SEARCH}`, { hook });
@@ -245,7 +245,7 @@ for (const [name, cmd, ev] of [
 // Run from a scratch dir outside any trailhead repo: those suites open unlabelled issues, which
 // the labels guard (rightly) blocks inside a trailhead repo.
 const SUITE_CWD = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-suites-'));
-for (const name of ['commit', 'secret', 'install', 'search', 'body', 'labels', 'test', 'outward']) {
+for (const name of ['commit', 'secret', 'install', 'search', 'body', 'canvas-link', 'labels', 'test', 'outward']) {
   const file = path.join(__dirname, `trailhead-${name}-guard.test.js`);
   const r = spawnSync('node', [file], { cwd: SUITE_CWD, env: { ...process.env, TRAILHEAD_GUARD_HOOK: HOOK } });
   if (r.status !== 0) process.stderr.write(r.stdout.toString() + r.stderr.toString());

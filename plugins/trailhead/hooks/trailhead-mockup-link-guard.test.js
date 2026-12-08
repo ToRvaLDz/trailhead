@@ -210,6 +210,24 @@ const flushedLink = [...failing.slice(0, 4), text('Mockup: https://claude.ai/art
 const ri2 = runHook({ tool_name: 'AskUserQuestion', tool_input: approvalInput, transcript_path: writeTranscript(flushedLink) });
 ok('no id, identical tail ask, link in the prose is allowed', ri2.code === 0 && ri2.out.trim() === '');
 
+// Canvas nudo del progetto (design: artifacts): un link c'e' ma non e' un deep link
+const CANVAS = 'https://claude.ai/artifact/AbC123xyz';
+const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'th-mlg-proj-'));
+fs.mkdirSync(path.join(projDir, '.git'));
+fs.mkdirSync(path.join(projDir, '.trailhead'));
+fs.writeFileSync(path.join(projDir, '.trailhead', 'config.json'), JSON.stringify({ design: 'artifacts', 'design.project': CANVAS }));
+const rc1 = runHook({ tool_name: 'AskUserQuestion', tool_input: approvalInput, cwd: projDir, transcript_path: writeTranscript(flushedLink) });
+ok('bare project canvas in the prose is blocked', rc1.code === 2 && /CANVAS_LINK_BARE/.test(rc1.out));
+const flushedDeep = [...failing.slice(0, 4), text(`280A: ${CANVAS}#artboard-280a`), toolUse('AskUserQuestion', approvalInput, 'ask1')];
+const rc2 = runHook({ tool_name: 'AskUserQuestion', tool_input: approvalInput, cwd: projDir, transcript_path: writeTranscript(flushedDeep) });
+ok('deep-linked artboard in the prose is allowed', rc2.code === 0 && rc2.out.trim() === '');
+const bareAsk = { questions: [{ question: `Approvi il mockup? ${CANVAS}`, header: 'Mockup', options: [{ label: 'Si' }, { label: 'No' }] }] };
+const rc3 = runHook({ tool_name: 'AskUserQuestion', tool_input: bareAsk, cwd: projDir });
+ok('bare canvas carried by the ask itself is blocked, even with no transcript', rc3.code === 2 && /CANVAS_LINK_BARE/.test(rc3.out));
+const rc4 = runHook({ tool_name: 'AskUserQuestion', tool_input: approvalInput, transcript_path: writeTranscript(flushedLink) });
+ok('without design.project a bare artifact link still counts as a link', rc4.code === 0 && rc4.out.trim() === '');
+fs.rmSync(projDir, { recursive: true, force: true });
+
 let r6;
 try { execFileSync('node', [HOOK], { input: 'not json' }); r6 = 0; } catch (e) { r6 = e.status; }
 ok('unparseable input fails open', r6 === 0);

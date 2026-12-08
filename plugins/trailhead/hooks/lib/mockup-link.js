@@ -63,4 +63,51 @@ const BLOCK_REASON =
   'screen/variant) in the plain prose immediately before the question, not the project ' +
   'name, then ask again. See "Surface the mockup" in _shared/techniques/prototype.md.';
 
-module.exports = { hasLink, isMockupApprovalAsk, askHasLink, isMockupApprovalMessage, BLOCK_REASON };
+// --- bare canvas links (design: artifacts) --------------------------------
+// The Prototype technique's "Deep links" rule: a link to the map's Design canvas
+// (`design.project`) points at the page or artboard it means, never at the bare
+// canvas. These helpers tell a bare link from a deep one (`#page-…`,
+// `#artboard-…`, `#play-…`, any fragment) for one canvas id.
+
+// The canvas id of a `claude.ai/artifact/<id>` or `claude.ai/code/artifact/<id>`
+// URL, or null for anything else (a Stitch project, a legacy design URL).
+const CANVAS_URL_RE = /^https?:\/\/claude\.ai\/(?:code\/)?artifact\/([A-Za-z0-9-]+)\/?(?:[?#][^\s]*)?$/;
+function canvasId(url) {
+  const m = typeof url === 'string' ? CANVAS_URL_RE.exec(url.trim()) : null;
+  return m ? m[1] : null;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// How the text links the canvas: { bare, deep } counts.
+function canvasLinks(text, id) {
+  const counts = { bare: 0, deep: 0 };
+  if (typeof text !== 'string' || !id) return counts;
+  const re = new RegExp(`https?://claude\\.ai/(?:code/)?artifact/${escapeRe(id)}(?![A-Za-z0-9_-])/?(?:\\?[^\\s#)\\]>"']*)?(#[A-Za-z0-9_-]+)?`, 'g');
+  for (const m of text.matchAll(re)) {
+    if (m[1]) counts.deep++;
+    else counts.bare++;
+  }
+  return counts;
+}
+
+// Does the text link the canvas only bare (at least one bare link, no deep one)?
+// A bare overview link next to deep links is allowed: the rule forbids the bare
+// canvas URL standing alone.
+function bareCanvasOnly(text, id) {
+  const { bare, deep } = canvasLinks(text, id);
+  return bare > 0 && deep === 0;
+}
+
+function canvasBlockReason(where, url) {
+  return `trailhead canvas-link: ${where} links the Design canvas (${url}) with no deep link, ` +
+    'so the reader lands on the whole canvas instead of the screens meant. Link each screen or ' +
+    'variant as <canvas url>#artboard-<path> next to its visible name (and the ticket\'s page as ' +
+    '<canvas url>#page-t<issue#> when the canvas has one), then try again. See "Deep links" in ' +
+    '_shared/techniques/prototype.md.';
+}
+
+module.exports = {
+  hasLink, isMockupApprovalAsk, askHasLink, isMockupApprovalMessage, BLOCK_REASON,
+  canvasId, canvasLinks, bareCanvasOnly, canvasBlockReason,
+};

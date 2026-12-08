@@ -23,7 +23,7 @@
 // Pure functions are exported for tests; runs as a hook when executed directly.
 
 const fs = require('fs');
-const { hasLink, isMockupApprovalAsk, askHasLink, BLOCK_REASON } = require('./lib/mockup-link.js');
+const { hasLink, isMockupApprovalAsk, askHasLink, BLOCK_REASON, canvasId, bareCanvasOnly, canvasBlockReason } = require('./lib/mockup-link.js');
 
 // Only the transcript tail matters: the prose sits right before the ask.
 const TAIL_BYTES = 512 * 1024;
@@ -97,9 +97,25 @@ function parseEntries(text) {
   });
 }
 
-function block() {
-  process.stdout.write(JSON.stringify({ decision: 'block', code: 'MOCKUP_LINK_MISSING', reason: BLOCK_REASON }));
+function block(code = 'MOCKUP_LINK_MISSING', reason = BLOCK_REASON) {
+  process.stdout.write(JSON.stringify({ decision: 'block', code, reason }));
   process.exit(2);
+}
+
+// The project's Design canvas URL (`design.project`), or null. Loaded lazily: a
+// missing module only switches the bare-canvas check off.
+function projectCanvas(cwd) {
+  try {
+    return require('./trailhead-canvas-link-guard.js').readCanvas(cwd);
+  } catch {
+    return null;
+  }
+}
+
+// Does the ask (its prose plus its own text) link the project's canvas only bare?
+function bareCanvasAsk(text, cwd) {
+  const url = projectCanvas(cwd);
+  return url ? bareCanvasOnly(text, canvasId(url)) && url : null;
 }
 
 function run(data) {
@@ -107,12 +123,21 @@ function run(data) {
     const payload = JSON.parse(data);
     if (payload.tool_name && payload.tool_name !== 'AskUserQuestion') process.exit(0);
     if (!isMockupApprovalAsk(payload.tool_input)) process.exit(0);
-    if (askHasLink(payload.tool_input)) process.exit(0);
-    if (!payload.transcript_path) process.exit(0);
-    const entries = parseEntries(readTail(payload.transcript_path));
-    const idx = pendingAskIndex(entries, payload.tool_use_id, payload.tool_input);
-    if (idx < 0) process.exit(0); // current message not flushed yet: cannot judge
-    if (!hasLink(proseBeforeAsk(entries, idx))) block();
+    const askText = JSON.stringify(payload.tool_input);
+    let prose = '';
+    if (payload.transcript_path) {
+      const entries = parseEntries(readTail(payload.transcript_path));
+      const idx = pendingAskIndex(entries, payload.tool_use_id, payload.tool_input);
+      if (idx >= 0) prose = proseBeforeAsk(entries, idx); // else: current message not flushed yet
+      else if (!askHasLink(payload.tool_input)) process.exit(0); // cannot judge the prose
+    }
+    if (!askHasLink(payload.tool_input) && !hasLink(prose)) {
+      if (payload.transcript_path) block();
+      process.exit(0);
+    }
+    // A link is there: it must not be the bare Design canvas alone (prototype.md "Deep links").
+    const bare = bareCanvasAsk(`${prose}\n${askText}`, payload.cwd);
+    if (bare) block('CANVAS_LINK_BARE', canvasBlockReason('this mockup approval ask', bare));
   } catch {
     // fall through to allow: a guard must never wedge the workflow
   }
