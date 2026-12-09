@@ -1,5 +1,5 @@
 ---
-description: Split an oversized ticket into children and supersede it
+description: Split a ticket that holds several deliverables into children and supersede it
 argument-hint: "[ticket]"
 ---
 

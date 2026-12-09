@@ -3,9 +3,10 @@
 The rule every engine, technique and capture points at when new work turns up mid-ticket (while planning, executing, reviewing, or testing). Read it whenever you are about to open a ticket that the ticket in flight sparked.
 
 ## Do it, split it, or capture it
-Testing or building X often sparks new ideas: do **not** grow X in flight; a ticket is one answerable Question, sized to one session. Decide per idea:
+Testing or building X often sparks new ideas: do **not** grow X in flight; a ticket is one answerable Question, one deliverable (**Ticket grain** in `ticket-anatomy.md`). Decide per idea:
 - part of X's Question and small → just do it in X (that's completing X, not expanding it);
-- it balloons X past one session → **`split`** X (children carry the new pieces, supersede the original);
+- it is part of X's deliverable but large → still X's: do it in X, over several executor spawns or a paused and resumed session, never a split;
+- it is a separate deliverable that X turned out to contain → **`split`** X (one child per deliverable, supersede the original);
 - separate work or a follow-up beyond X's goal → **capture and continue** (`idea`/`todo`/`ticket`/`bug --of X`), don't derail.
 
 Tickets born this way carry a **`Surfaced from: <ticket name+link>`** line in their body (the same lineage convention as `Split from:` and `Regression of:`) so where an idea came from stays visible. Never let extras become silent lines inside X: the map stays honest by spinning them into their own tickets or fog.
