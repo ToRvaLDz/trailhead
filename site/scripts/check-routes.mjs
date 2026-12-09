@@ -22,7 +22,7 @@ const dist = path.join(siteRoot, 'dist');
 // with a stable explicit anchor. The union is the 24 verbs of the index.
 const commandClusters = {
   chart: ['new', 'adopt', 'ticket', 'inbox', 'grill'],
-  work: ['work', 'quick', 'pause', 'resume', 'split', 'auto'],
+  work: ['work', 'quick', 'pause', 'resume', 'split', 'regroup', 'auto'],
   view: ['map', 'dashboard', 'whiteboard', 'panel'],
   capture: ['todo', 'seed', 'idea', 'note', 'bug'],
   manage: ['config', 'update', 'prune', 'audit'],
@@ -109,6 +109,7 @@ const commandsMustContain = [
   '/trailhead:pause',
   '/trailhead:ticket',
   '/trailhead:split',
+  '/trailhead:regroup',
   '/trailhead:grill',
   '/trailhead:map',
   '/trailhead:dashboard',

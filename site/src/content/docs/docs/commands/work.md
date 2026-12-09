@@ -1,6 +1,6 @@
 ---
 title: "Work commands"
-description: "work, quick, pause, resume, split, and auto: the verbs that resolve tickets and manage a ticket's lifecycle."
+description: "work, quick, pause, resume, split, regroup, and auto: the verbs that resolve tickets and manage a ticket's lifecycle."
 ---
 
 The work verbs resolve tickets and manage a ticket's lifecycle. A ticket is resolved by the engine for its type (decision, research, prototype, build, bug, task); see [Workflow](/docs/workflow) and [Ticket types](/docs/ticket-types). Back to the [command index](/docs/commands).
@@ -182,7 +182,40 @@ Split a ticket that turns out to hold several deliverables into children and sup
 /trailhead:split 42
 ```
 
-trailhead proposes three children (schema, API, UI) with the blocking between them, and creates them after you confirm.
+trailhead proposes two children (the list screen and the detail screen) with the blocking between them, and creates them after you confirm.
+
+### /trailhead:regroup
+
+The reverse of split: merge the open tickets that together make up one screen or one feature into one ticket, so a map charted too finely stops paying a full cycle (plan, review, verify, acceptance) per fragment. The audit is left as it is; regroup only reshapes open tickets.
+
+**Syntax**
+
+```
+/trailhead:regroup [map | whiteboard]
+```
+
+**Arguments**
+
+- `map` (optional): the map to regroup; defaults to the active map. `whiteboard` regroups the loose tickets instead.
+
+**What it does**
+
+1. Lists every open `build` ticket in scope, leaving out claimed or paused ones and every other type, which keeps its own grain.
+2. Groups them by deliverable: the tickets that together ship one screen with all its states, or one feature end to end, accepted by one UAT. A cluster that spans two deliverables becomes two proposals, never one larger ticket.
+3. Proposes one group at a time (members, merged title, the deliverable, the cycles saved, how blockers re-point) and applies it only on your explicit yes. It never runs inside `auto`.
+
+**What it writes**
+
+- One merged ticket per accepted group, with a `Merged from:` line, the union of the members' outside blockers, and every outside dependent re-pointed onto it. When part of the deliverable already shipped, an `Already delivered:` line names those tickets.
+- On each member: the `trailhead:superseded` label, its sub-issue edge dropped, a comment linking the merged ticket, then closed. An old `PLAN` does not carry over; the merged ticket is planned fresh.
+
+**Example**
+
+```
+/trailhead:regroup
+```
+
+trailhead finds six open tickets that all build the settings screen, proposes one "Settings screen" ticket that saves five cycles, and merges them after you confirm.
 
 ### /trailhead:auto
 
