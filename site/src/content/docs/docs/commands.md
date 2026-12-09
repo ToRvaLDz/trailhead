@@ -43,7 +43,7 @@ Resolve tickets and manage a ticket's lifecycle. [Full guide](/docs/commands/wor
 | [`/trailhead:quick [ticket \| "text"]`](/docs/commands/work#quick) | work one ticket whole, never splitting: `"text"` opens a whiteboard ticket off the map; `<n>` takes an existing ticket (a map ticket stays on its map), runs the full engine, grills only if needed |
 | [`/trailhead:pause [note]`](/docs/commands/work#pause) | checkpoint the ticket in play so anyone can resume it |
 | [`/trailhead:resume [ticket]`](/docs/commands/work#resume) | resume a paused ticket from its `PAUSED` checkpoint |
-| [`/trailhead:split [ticket]`](/docs/commands/work#split) | split an oversized ticket into children, supersede the original |
+| [`/trailhead:split [ticket]`](/docs/commands/work#split) | split a ticket that holds several deliverables into children, supersede the original |
 | [`/trailhead:auto [map]`](/docs/commands/work#auto) | run a chosen scope (one map, the whiteboard or everything) in up to 4 parallel slots, until exhaustion or a stop; parks what needs you |
 
 ## View

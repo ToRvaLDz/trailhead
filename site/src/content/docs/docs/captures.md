@@ -28,7 +28,7 @@ The test for idea vs ticket is always: can you phrase the question precisely now
 
 ## Keeping tickets honest
 
-A ticket is one answerable Question, sized to one session, so you never grow it in flight. When new scope surfaces while you're working (testing especially sparks ideas), you decide per idea: small and part of the same Question → just do it; balloons the ticket past one session → split it; separate work or a follow-up → capture it (`idea`/`todo`/`ticket`/`bug`) and keep going. Extras never become silent lines inside the ticket you're on.
+A ticket is one answerable Question, one deliverable (a screen or a feature), so you never grow it in flight. When new scope surfaces while you're working (testing especially sparks ideas), you decide per idea: small and part of the same Question → just do it; part of the same screen or feature but large → still the same ticket; a separate deliverable the ticket turned out to hold → split it; separate work or a follow-up → capture it (`idea`/`todo`/`ticket`/`bug`) and keep going. Extras never become silent lines inside the ticket you're on.
 
 Tickets that spin off from other work carry a lineage pointer in their body, so the map stays traceable:
 

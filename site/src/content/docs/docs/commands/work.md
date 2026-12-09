@@ -152,7 +152,7 @@ trailhead reads the checkpoint on #42, tells you where it left off, and continue
 
 ### /trailhead:split
 
-Split an oversized ticket into children and supersede the original.
+Split a ticket that turns out to hold several deliverables into children and supersede the original. A ticket is one screen or one feature, accepted on its own; size alone is never a reason to split (a long ticket is paused and resumed instead), a screen is never cut into its layers or its functions, and a child of a split is not split again unless you ask.
 
 **Syntax**
 
@@ -166,7 +166,7 @@ Split an oversized ticket into children and supersede the original.
 
 **What it does**
 
-1. Proposes the children it would create (each with its title and why it is a distinct session-sized piece) and how the original's blockers would be re-pointed. It creates nothing until you say go; even an explicit `/trailhead:split` is not a go-ahead on how.
+1. Proposes the children it would create (each with its title and the screen or feature it ships), what the split costs (each child repeats the full cycle, its acceptance included) and how the original's blockers would be re-pointed. It creates nothing until you say go; even an explicit `/trailhead:split` is not a go-ahead on how.
 2. Creates the children, wiring blockers between them at the sibling's real ticket number.
 3. Supersedes the original with a comment listing the children, then closes it.
 
