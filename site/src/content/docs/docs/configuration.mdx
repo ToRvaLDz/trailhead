@@ -33,7 +33,7 @@ The statusline step offers to install trailhead's Claude Code status bar: one li
 | `design.surface` | **`canvas`** \| `design-system` | `stitch` only: a Stitch project of screens (default) or a shared Stitch design system |
 | `design.system` | Design System Artifact URL | `artifacts` only: the design system installed on the mockup canvas (asked at the first screen if unset) |
 | `design.approval` | **`explicit`** \| `auto` | wait for mockup approval before UI code, or proceed without blocking |
-| `tdd` | **`seams`** \| `on` \| `off` | how the `build` engine tests |
+| `tdd` | **`seams`** \| `on` \| `off` | how the `build` engine tests. `seams` gates test-first per ticket: only critical logic (pure logic, security and auth, bug regressions, documented invariants) is written test-first; a UI, glue or config ticket's plan says `Seams: none` with how it is verified (UAT, a manual run, the existing suite) and adds no new tests. No coverage target. `on` is test-first everywhere, `off` never |
 | `acceptance.browser` | **`auto`** \| `on` \| `off` | drive the browser in Verify (after asking who drives, AI or human, or skip); `off` still runs AI-driven checks via commands, and walks you through a conversational UAT for anything only you can do (step by step in chat, not a checklist to self-serve) |
 | `testing.webapp` / `testing.url` | bool / URL | is it browser-drivable, and where |
 | `testing.full` | shell command (**unset**) | the full test suite; when set, the engine runs it through the test queue and cache (see **Test runs** below) |
