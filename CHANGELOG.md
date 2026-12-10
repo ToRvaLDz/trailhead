@@ -2,6 +2,22 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.22.0 (2026-12-10)
+
+### Why
+Maps reach a finished screen or feature in fewer, larger tickets, and test-first runs only where it pays. A new command folds an over-split map back into deliverables, and a guard keeps bare Design canvas links out of tickets and questions.
+
+### Added
+- **`/trailhead:regroup`.** Proposes, one group at a time, merging the open unclaimed build tickets that make up one screen or feature into a single ticket, with the cycles it saves. On a yes it supersedes the originals (`Merged from:`) like the audit's groupable merge. It never runs under auto.
+- **Per-ticket TDD gate under `tdd: seams` (the default).** The plan names test-first seams only for critical logic (pure logic, security, bug regressions, documented invariants). A UI, glue or config ticket carries `Seams: none (...)` with how it is verified instead and adds no new tests. No coverage target. The red is no longer committed on its own: one commit per behaviour, test and code together.
+- **Canvas-link guard (#433).** A hook blocks bare Design canvas links in `gh` writes and in questions, so every link deep-links to the ticket's page or artboard.
+
+### Changed
+- **Ticket grain.** `split`, charting and captures size a ticket as one screen or one feature with one UAT, not one session's worth of work.
+
+### Fixed
+- **Mockup deep links everywhere (#433).** Every message and the ticket record link mockups to their page and artboards, not only the final report.
+
 ## 0.21.1 (2026-12-04)
 
 ### Why
