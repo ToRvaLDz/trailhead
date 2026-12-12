@@ -22,7 +22,7 @@ Work the next frontier ticket, or the one you name.
 **What it does**
 
 1. For a named ticket, first checks that it is open. A closed, superseded, out-of-scope or nonexistent number stops right there, before any setup, and trailhead suggests the next step (for a defect in closed work, a new `bug`).
-2. Picks the map (the one you named, else the active map; if several are open and none is active, it asks) and, when several independent tickets sit on the frontier, offers them as a set to choose from rather than crowning one.
+2. Picks the map (the one you named, else the active map; if several are open and none is active, it asks) and, without a named ticket, takes the recommended one: the ticket that continues or was unblocked by the last one closed, else the one that unblocks the most work, else a logical prerequisite, else the oldest. It names the reason in one line and lists the other ready tickets as alternatives. The handoff at the end of every ticket recommends the next one by the same reasoning, so you never have to ask what comes next.
 3. Claims the ticket by assigning it to you. On a claim collision it stops and asks.
 4. Resolves isolation. Under the default `isolation: auto` it asks whether you will work more than one ticket at once on this machine (your answer is remembered for the working stretch, and the ask is skipped when the session is already inside the ticket's own worktree); yes gives a `git worktree` (or a `clone` for a submodule repo), no keeps the current checkout. An explicit `none`, `worktree` or `clone` is honoured as set.
 5. Writes the session-ticket marker and syncs the commit-msg hook (see [Hooks](/docs/hooks#commit-msg-hook)).

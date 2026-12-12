@@ -332,7 +332,22 @@ ok('source: charting.md next-step block leads with a standalone /clear bullet', 
 ok('source: charting.md next-step block makes /trailhead:work the primary move with the number', /`\/trailhead:work <numero>` per lavorare \*\*<nome/.test(chartingSource));
 // Structural: /trailhead:quick is demoted to the last "in alternativa ... fuori mappa" bullet.
 ok('source: charting.md next-step block demotes /trailhead:quick to the off-map alternative bullet', /> - in alternativa `\/trailhead:quick[^\n]*fuori mappa/.test(chartingSource));
-ok('source: charting.md next-step block presents several independent tickets as a set to choose from', chartingSource.includes('set to choose from'));
+ok('source: charting.md next-step block recommends one frontier ticket with its reason', chartingSource.includes('recommend one frontier ticket with its one-line reason'));
+// Prossimo ticket consigliato: criterio unico in substrate.md, richiamato da handoff e work.
+{
+  const sharedDir = path.join(sourceSkillsDir, '_shared');
+  const substrate = fs.readFileSync(path.join(sharedDir, 'substrate.md'), 'utf8');
+  const handoff = fs.readFileSync(path.join(sharedDir, 'session-handoff.md'), 'utf8');
+  const workSkill = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'), 'utf8');
+  ok('source: substrate.md defines the reasoned next-ticket ranking', substrate.includes('**Recommend the next ticket, reasoned.**'));
+  ok('source: ranking orders continuity, unblock path, prerequisite, declared tie-break',
+    /Continuity with what just closed[\s\S]*Unblock path[\s\S]*Logical prerequisite[\s\S]*No signal[\s\S]*lowest-numbered/.test(substrate));
+  ok('source: ranking reads the last closed ticket from the tracker, not session memory', /never from session memory[\s\S]{0,120}survives a `\/clear`/.test(substrate));
+  ok('source: ranking never uses the query order', substrate.includes('**never** the first the query returned'));
+  ok('source: no surface still forbids recommending a single ticket', !/carries no priority|don't crown one/.test(substrate + handoff + workSkill));
+  ok('source: handoff always recommends one ticket with its reason', handoff.includes('**Always recommend one ticket, with its reason in one line**'));
+  ok('source: bare work takes the recommended ticket, not the first returned', workSkill.includes('Bare `work` takes the **recommended** ticket'));
+}
 ok('source: charting.md next-step block frames quick as the off-map alternative', chartingSource.includes('only as the off-map alternative'));
 ok('source: charting.md single-sources the block via the "As Mode 1, steps 4-6" reference', /As Mode 1, steps 4[–-]6/.test(chartingSource));
 const chartSkillSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-chart', 'SKILL.md'), 'utf8');

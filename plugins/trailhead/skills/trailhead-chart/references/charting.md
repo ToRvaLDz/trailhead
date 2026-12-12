@@ -17,11 +17,11 @@ The user invokes with a loose idea.
 
 > **Prossimo passo:**
 > - `/clear`: per liberare il contesto
-> - poi `/trailhead:work <numero>` per lavorare **<nome del primo ticket di frontiera>** (è un ticket di mappa: `work` lo porta avanti col motore completo, può splittarlo, tiene il record della mappa)
+> - poi `/trailhead:work <numero>` per lavorare **<nome del ticket consigliato>**: <perché da qui, in una riga> (è un ticket di mappa: `work` lo porta avanti col motore completo, può splittarlo, tiene il record della mappa)
 > - `/trailhead:map` per la vista completa o `/trailhead:dashboard` per l'indice di tutte le mappe e del whiteboard, se vuoi guardare prima di scegliere
 > - in alternativa `/trailhead:quick "<il pezzo>"` solo per lavorare un pezzo fuori mappa
 
-Same rules as the handoff block: **name the ticket, put its number (never the title) in the `/trailhead:work` command**; when several **mutually independent** frontier tickets sit on the frontier, present them as a **set to choose from** rather than crowning one (see **Frontier order carries no priority** in `../../_shared/substrate.md`). **If charting left no unblocked frontier ticket** (everything landed as fog or blocked), point the block at `/trailhead:map` to pick which fog to specify next, exactly as the empty-frontier case in the handoff. This block is **Mode 1's close, single-sourced here**; **Mode 1-bis (adopt) reaches it through its "As Mode 1, steps 4–6" reference**, so it applies to both protocols with no duplicate block.
+Same rules as the handoff block: **name the ticket, put its number (never the title) in the `/trailhead:work` command**; **recommend one frontier ticket with its one-line reason** (a freshly charted map has no closed ticket, so the ranking starts at the unblock path: see **Recommend the next ticket, reasoned** in `../../_shared/substrate.md`), and name the other frontier tickets after it as alternatives, each with its number. **If charting left no unblocked frontier ticket** (everything landed as fog or blocked), point the block at `/trailhead:map` to pick which fog to specify next, exactly as the empty-frontier case in the handoff. This block is **Mode 1's close, single-sourced here**; **Mode 1-bis (adopt) reaches it through its "As Mode 1, steps 4–6" reference**, so it applies to both protocols with no duplicate block.
 
 ## Mode 1-bis: Adopt an existing project, `/trailhead:adopt`
 When the code already exists (project in progress). Like Mode 1, but start from **reality**, not a blank page. One heavy step at entry, then all lean.
