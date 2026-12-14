@@ -4,8 +4,8 @@ The compact reference for the captures (`bug`, `todo`, `idea`, `seed`, `note`). 
 
 ## Standing rules
 
-- Refer to every ticket and map by name with its number visible, e.g. *Add login rate limit* (#45); inside a command the argument is the bare number.
-<!-- core: principles.md | **Refer by name.** | cb012802 -->
+- Refer to every ticket and map by name with its number visible, e.g. *Add login rate limit* (#45); inside a command the argument is the bare number. A ticket you just opened also names where it landed: its map by name and number, e.g. on the map *Auth hardening* (#12), or the whiteboard when it has no map.
+<!-- core: principles.md | **Refer by name.** | ec8b67f6 -->
 - Report what was done and the next step in plain words: no step names, modes, config keys or how work fans out to agents.
 <!-- core: principles.md | **Result-oriented output.** | 3428ad40 -->
 - Never write an em-dash (U+2014) in anything trailhead produces; use commas, colons, semicolons, parentheses or periods.
