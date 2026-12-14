@@ -2,6 +2,17 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.23.0 (2026-12-14)
+
+### Why
+After every ticket trailhead now tells you which one to take next and why, so you no longer have to ask. The pick follows what was just done and what is still open, not the order GitHub lists tickets in.
+
+### Changed
+- **Reasoned next-ticket recommendation.** The handoff, bare `/trailhead:work`, the map and whiteboard views and the close of `new`/`adopt` recommend one ticket with a one-line reason, ranked on the live tracker: the ticket the last one closed unblocked or continues, else the one that unblocks the most work, else a logical prerequisite, else the oldest as a declared tie-break. The other ready tickets stay listed as alternatives, and the ranking is recomputed after splits and new tickets.
+
+### Docs
+- The configuration page describes the per-ticket TDD gate under `tdd: seams`.
+
 ## 0.22.0 (2026-12-10)
 
 ### Why
