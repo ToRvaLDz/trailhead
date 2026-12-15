@@ -133,6 +133,8 @@
 // suffix cut, one inner quote layer peeled, glued `-d@f` and `--data=@f` included) and, for curl /
 // http / https / xh only, `name@f`; see isSecretUpload. A looser `name@f` for every command would
 // block `git log --author=a@.env.local`.
+// An `env -S` payload is re-tokenized through the shared skipWrapperFlags and scanned as a statement
+// of its own (envSplitStatement).
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -160,6 +162,7 @@ const {
   SEARCH_VERB_CONFIG,
   scanArgsSkippingPattern,
 } = require('./lib/shell-scan.js');
+const { skipWrapperFlags } = require('./lib/wrappers.js');
 const nodePath = require('path');
 
 // --- path helpers ------------------------------------------------------------
@@ -870,6 +873,22 @@ const GIT_CONFIG_PARAMETERS_UNMODELLED = (sample) => ({
   sample,
 });
 
+// #435: an `env -S` payload is the command line env runs. Re-tokenize it through the shared
+// wrapper walk (the payload arrives raw, so it is unquoted first) and return it as the text of
+// a statement of its own, or null when the statement does not start with `env -S`.
+function envSplitStatement(tokens) {
+  const first = skipEnvPrefix(tokens);
+  if (first >= tokens.length || basename(unquoteWord(tokens[first])) !== 'env') return null;
+  const r = skipWrapperFlags(tokens, first, {
+    norm: unquoteWord,
+    name: 'env',
+    assign: /^[A-Za-z_][A-Za-z0-9_]*=/,
+    tokenize: (payload) => tokenize(unquoteWord(payload)),
+  });
+  if (r.toks === tokens) return null; // no -S payload: the plain walk covers the statement
+  return r.toks.slice(first).join(' ');
+}
+
 // #316: the unmodelled-hit shape for a nested shell / eval behind a command wrapper
 // (`nice bash -c '...'`), whose inner text the guard does not follow.
 const WRAPPED_SHELL_UNMODELLED = (sample) => ({
@@ -919,6 +938,13 @@ function scanStatementForSecretPath(stmt, ctx) {
     if (hit) return hit;
     // fall through: also scan the wrapper statement's own tokens (e.g. a
     // stray `-f .env` on the wrapper itself) for defence in depth.
+  }
+
+  // #435: `env -S 'cat .env'`: the payload is scanned as a statement of its own.
+  const split = envSplitStatement(tokens);
+  if (split) {
+    const hit = scanStatementForSecretPath(split, null);
+    if (hit) return hit;
   }
 
   // #273: a command carried in a git config value (`-c core.pager="cat .env"`).
