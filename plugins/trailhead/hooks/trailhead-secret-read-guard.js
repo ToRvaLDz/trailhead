@@ -140,6 +140,9 @@
 // multi-word command string a launcher runs itself (`watch 'cat .env'`, `parallel 'cmd' ::: x`,
 // `flock -c 'cmd'`) is blocked as unmodelled next to a secret-looking piece; later quoted words
 // (`parallel echo 'see .env' ::: x`) are data and pass.
+// A shell with no `-c` and no script file that is fed a here-string (`bash <<< 'cat .env'`, glued
+// too), piped text or `<(..)` is blocked as unmodelled next to a secret-looking piece in the
+// pipeline's statements (stdinScriptHit); heredoc bodies stay on the precise #223 path.
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -164,6 +167,7 @@ const {
   heredocBodies,
   heredocSubstitutionBodies,
   tokenize,
+  stripRedirections,
   SEARCH_VERB_CONFIG,
   scanArgsSkippingPattern,
 } = require('./lib/shell-scan.js');
@@ -1052,11 +1056,11 @@ const LEADING_KEYWORDS = new Set(['then', 'do', 'else', 'time', '!']);
 // `env` options whose value is the next token (separate form, no `=`).
 const ENV_VALUE_OPTIONS = new Set(['-u', '-C', '--unset', '--chdir']);
 
-// True when the statement runs one of those shells: after leading NAME=value
-// assignments, an optional `env` (with its NAME=value and -option words), the
-// command word's basename is in the set. Flags after it do not matter.
-function invokesInterpreter(stmt) {
-  const tokens = tokenize(stmt);
+// Index of the shell the statement runs (after leading NAME=value assignments, an optional
+// `env` with its NAME=value and -option words), or -1: the command word's basename is in the
+// set. Flags after it do not matter. `glued`: a command word glued to a redirection
+// (`bash<<<'x'`) counts as the word before the `<` (#435).
+function interpreterIndex(tokens, glued) {
   let i = 0;
   while (i < tokens.length && LEADING_KEYWORDS.has(tokens[i])) i++;
   i += skipEnvPrefix(tokens.slice(i));
@@ -1066,7 +1070,67 @@ function invokesInterpreter(stmt) {
       i += ENV_VALUE_OPTIONS.has(tokens[i]) ? 2 : 1;
     }
   }
-  return i < tokens.length && STDIN_SCRIPT_INTERPRETERS.has(basename(unquoteWord(tokens[i])));
+  if (i >= tokens.length) return -1;
+  const word = glued ? unquoteWord(tokens[i]).replace(/<[^]*$/, '') : unquoteWord(tokens[i]);
+  return STDIN_SCRIPT_INTERPRETERS.has(basename(word)) ? i : -1;
+}
+
+// True when the statement runs one of those shells.
+function invokesInterpreter(stmt) {
+  return interpreterIndex(tokenize(stmt), false) !== -1;
+}
+
+// #435: shell options that take the next word as a value (not a script).
+const SHELL_VALUE_OPTIONS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
+
+// #435: does the shell at tokens[idx] read its script from stdin, i.e. no `-c` and no script
+// file operand (`-s` keeps reading stdin whatever operands follow, they are its arguments)?
+function readsScriptFromStdin(tokens, idx) {
+  const after = tokens.slice(idx + 1);
+  if (after.some((t) => t.startsWith('<('))) return true; // `bash <(cmd)`: the script is that text
+  let stdinFlag = false;
+  const operands = [];
+  const args = stripRedirections(after);
+  for (let k = 0; k < args.length; k++) {
+    const t = unquoteWord(args[k]);
+    if (t === '--') { operands.push(...args.slice(k + 1)); break; }
+    if (SHELL_VALUE_OPTIONS.has(t)) { k++; continue; }
+    if (t.startsWith('--')) continue;
+    if (/^[-+][A-Za-z]+$/.test(t)) {
+      if (t.startsWith('-') && t.slice(1).includes('c')) return false; // `-c 'cmd'`: the string is followed elsewhere
+      if (t.startsWith('-') && t.slice(1).includes('s')) stdinFlag = true;
+      continue;
+    }
+    if (t === '-') continue;
+    operands.push(args[k]);
+  }
+  return stdinFlag || operands.length === 0;
+}
+
+// #435: the unmodelled-hit shape for a shell that runs text it reads from stdin.
+const STDIN_SCRIPT_UNMODELLED = (sample) => ({
+  id: 'shell-script-on-stdin',
+  label: 'a shell reading its script from a here-string, piped text or a process substitution',
+  hint: 'run the commands directly instead of feeding them to a shell',
+  sample,
+});
+
+// #435: a pipeline (`pipe` = [{ text, docs }]) holding a shell with no `-c` and no script file
+// that is fed by a here-string, by an earlier statement of the pipe, or by `<(..)`; with a
+// secret-looking piece in the statements' text it is blocked. Heredoc bodies stay on the precise
+// #223 path. Null when none.
+function stdinScriptHit(pipe) {
+  for (let n = 0; n < pipe.length; n++) {
+    const tokens = tokenize(pipe[n].text);
+    const idx = interpreterIndex(tokens, true);
+    if (idx === -1 || !readsScriptFromStdin(tokens, idx)) continue;
+    const fed = n > 0 || tokens.slice(idx).some((t) => /<<</.test(t) || t.startsWith('<('));
+    if (!fed) continue;
+    const texts = pipe.map((p) => p.text).join(' | ');
+    const piece = crudeSecretPiece(texts);
+    if (piece) return { path: piece, unmodelled: STDIN_SCRIPT_UNMODELLED(texts) };
+  }
+  return null;
 }
 
 // Walk the command's top-level statements (quote-aware; `|`, `;`, `&&`,
@@ -1098,7 +1162,9 @@ function scanBashForSecretPath(cmd, ctx) {
           pushed.add(doc);
         }
       }
+      const stdinHit = stdinScriptHit(pipe); // #435
       pipe = [];
+      return stdinHit;
     };
     for (const entry of entries) {
       // #376: solo il testo di primo livello (w === 0) puo' essere esentato; un cd lo spegne
@@ -1108,9 +1174,13 @@ function scanBashForSecretPath(cmd, ctx) {
       const docs = bodies.slice(next, next + countHeredocs(entry));
       next += docs.length;
       pipe.push({ text: entry.text, docs });
-      if (entry.sep !== '|') flush();
+      if (entry.sep !== '|') {
+        const stdinHit = flush();
+        if (stdinHit) return stdinHit;
+      }
     }
-    flush();
+    const lastHit = flush();
+    if (lastHit) return lastHit;
     // #214: a statement cut inside `"$(..)"` loses the closing context, and a
     // double-quoted token hides its body from the per-token walk; scan each
     // outermost substitution body as a command of its own (nested ones next).

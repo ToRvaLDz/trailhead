@@ -827,4 +827,28 @@ for (const command of [
   ok('#435 hook allows a launcher without a secret', runHook('Bash', { command: "xargs sh -c 'echo hi'" }).code === 0);
 }
 
+// #435 C5: a shell that reads its script from a here-string, piped text or `<(..)` runs text the
+// guard does not follow: blocked as unmodelled next to a secret-looking piece.
+for (const command of [
+  "bash <<< 'cat .env'", "cat <<< 'cat .env' | bash", "bash <(cat <<< 'cat .env')", "bash<<<'cat .env'", "bash <<<'cat .env'",
+  "echo 'cat .env' | bash", "bash -s <<< 'cat .env'", "sh <<< 'cat .env'", "zsh <<< 'cat .env'", "bash <(echo 'cat .env')",
+  "printf 'cat .env' | sh", "echo 'cat .env' | env bash", "echo 'cat .env' | bash -s -- a", 'bash <<< "cat .env"',
+]) {
+  ok(`#435 deny (script on a shell's stdin): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+ok('#435 stdin-script hit is unmodelled', detectSecretRead('Bash', { command: "bash <<< 'cat .env'" }).unmodelled.id === 'shell-script-on-stdin');
+for (const command of [
+  "echo 'notes on .env' | sh -c 'wc -l'", "bash s.sh <<< 'see .env'", "bash <<< 'echo hi'", "cat <<< 'see .env'",
+  "wc -c <<< 'cat .env'", "echo 'cat .env' | wc -l", "bash <<< 'echo ${x:-.env.example}'", "echo 'cat .env' > notes.txt",
+  "echo 'cat .env' | tee notes.txt", "printf 'cat .env\\n' | grep -c cat", "cat <<< 'cat .env'", "echo 'see .env' | bash script.sh",
+  "bash <<'EOF'\necho hi\nEOF", "wc -l <<'EOF'\ncat .env\nEOF",
+]) {
+  ok(`#435 allow (no script read from stdin next to a secret): ${command}`, !detectSecretRead('Bash', { command }));
+}
+{
+  const r = runHook('Bash', { command: "bash <<< 'cat .env'" });
+  ok('#435 hook denies a here-string into a shell with the unmodelled code', r.code === 2 && JSON.parse(r.out).code === 'SECRET_READ_UNMODELLED_CONSTRUCT');
+  ok('#435 hook allows a here-string with no secret', runHook('Bash', { command: "bash <<< 'echo hi'" }).code === 0);
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);
