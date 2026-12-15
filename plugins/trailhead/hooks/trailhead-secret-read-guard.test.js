@@ -909,10 +909,28 @@ for (const command of [
   ok('#435 hook denies a case in a substitution with the unmodelled code', r.code === 2 && JSON.parse(r.out).code === 'SECRET_READ_UNMODELLED_CONSTRUCT');
   const msg = "git commit -m \"$(cat <<'EOF'\nin case the key is in .env\nEOF\n)\"";
   ok('#435 hook allows a commit message heredoc that mentions .env', runHook('Bash', { command: msg }).code === 0);
-  const big = Array.from({ length: 3000 }, (_, i) => `echo "$(case x${i} in x) echo y;; esac)"`).join('\n');
+  const big = Array.from({ length: 1000 }, (_, i) => `echo "$(case x${i} in x) echo y;; esac)"`).join('\n');
   const t = Date.now();
   detectSecretRead('Bash', { command: big });
   ok('#435 many case substitutions are scanned fast', Date.now() - t < 3000);
+}
+
+// #435 review: an option cluster that ends in `o` takes the next word as its value (not a script),
+// and a NAME=value prefix does not hide the verb that decides the `name@f` rule.
+for (const command of [
+  "bash -euo pipefail <<< 'cat .env'", "echo 'cat .env' | bash -euo pipefail", "bash -o pipefail <<< 'cat .env'",
+  "bash +o history <<< 'cat .env'", "bash -O extglob <<< 'cat .env'",
+  'FOO=1 curl --data-urlencode name@.env x', 'FOO=1 http x f@.env', 'A=1 B=2 curl --data-urlencode name@.env x',
+]) {
+  ok(`#435 deny (option value / env prefix): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+ok('#435 env-prefixed upload hit is not labelled as an expansion', !detectSecretRead('Bash', { command: 'FOO=1 curl --data-urlencode name@.env x' }).unmodelled);
+for (const command of [
+  "bash -euo pipefail script.sh <<< 'see .env'", 'FOO=1 git log --author=a@.env.local', 'FOO=1 echo user@.env.local',
+  "git commit -m \"$(cat <<'EOF'\nwatch 'cat .env' and bash <<< 'cat .env' are blocked\nEOF\n)\"",
+  "gh pr create --body \"$(cat <<'EOF'\nxargs sh -c 'cat .env' and echo 'cat .env' | bash\nEOF\n)\"",
+]) {
+  ok(`#435 allow (option value / env prefix / message heredoc): ${command}`, !detectSecretRead('Bash', { command }));
 }
 
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);

@@ -1077,13 +1077,15 @@ function scanStatementForSecretPath(stmt, ctx) {
   }
 
   const bin = basename(tokens[0]);
+  // #435: the verb past NAME=value prefixes decides the curl / httpie `name@f` rule
+  const verb = basename(unquoteWord(tokens[Math.min(skipEnvPrefix(tokens), tokens.length - 1)]));
   if (SEARCH_VERBS.has(bin)) {
-    return tagExpansionHit(scanArgsSkippingPattern(tokens.slice(1), SEARCH_VERB_CONFIG[bin], (t) => isSecretPathArg(t) || expansionSecret(t)), bin);
+    return tagExpansionHit(scanArgsSkippingPattern(tokens.slice(1), SEARCH_VERB_CONFIG[bin], (t) => isSecretPathArg(t) || expansionSecret(t)), verb);
   }
   // #381: jq has its own walk; an unknown form falls back to the generic walk below.
   if (bin === 'jq') {
     const jqHit = scanJqArgs(tokens.slice(1), ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null);
-    if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, bin);
+    if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, verb);
   }
   // #180: docker/podman (incl. `docker compose` as a subcommand, and the
   // standalone docker-compose/podman-compose binaries) get --env-file's value
@@ -1091,7 +1093,7 @@ function scanStatementForSecretPath(stmt, ctx) {
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
   // #376: l'esenzione vale solo al livello alto e prima di ogni cd (ctx assente nei contesti annidati).
   const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
-  const plain = tagExpansionHit(scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex, bin), bin);
+  const plain = tagExpansionHit(scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex, verb), verb);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
@@ -1192,6 +1194,7 @@ function readsScriptFromStdin(tokens, idx) {
     if (/^[-+][A-Za-z]+$/.test(t)) {
       if (t.startsWith('-') && t.slice(1).includes('c')) return false; // `-c 'cmd'`: the string is followed elsewhere
       if (t.startsWith('-') && t.slice(1).includes('s')) stdinFlag = true;
+      if (/[oO]$/.test(t)) k++; // a cluster ending in o / O (`-euo pipefail`) takes the next word as its value
       continue;
     }
     if (t === '-') continue;
