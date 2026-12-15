@@ -884,4 +884,35 @@ for (const command of [
   ok('#435 hook allows cat ${x:-.env.example}', runHook('Bash', { command: 'cat ${x:-.env.example}' }).code === 0);
 }
 
+// #435 C7: the `)` of a `case` pattern closes the `$(..)`, so the rest of the body is never scanned:
+// a `case` at command position inside a substitution is blocked as unmodelled next to a secret-looking
+// piece. `case` in prose or in a heredoc body does not count.
+for (const command of [
+  'echo "$(case x in x) cat .env;; esac)"', 'x="$(case $y in a) cat .env;; esac)"', 'echo "$(true; case x in x) cat .env;; esac)"',
+  'echo "`case x in x) cat .env;; esac`"', 'echo "$(echo a && case x in x) cat .env;; esac)"', 'echo "$(echo "$(case x in x) cat .env;; esac)")"',
+  'echo $(case x in x) cat .env;; esac)', 'echo "$(if true; then case x in x) cat .env;; esac; fi)"',
+]) {
+  ok(`#435 deny (case in a substitution): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+ok('#435 case hit is unmodelled', detectSecretRead('Bash', { command: 'echo "$(case x in x) cat .env;; esac)"' }).unmodelled.id === 'case-in-substitution');
+for (const command of [
+  'echo "$(case x in x) echo y;; esac)"', 'echo $(case x in x) echo y;; esac)', 'echo "$(printf \'the case of .env\')"',
+  'git commit -m "case closed, see .env"', 'echo "$(echo hi)" "$(date)"',
+  "git commit -m \"$(cat <<'EOF'\nfix: handle the case where the key is in .env\n\nIn case the key is in .env, the guard asks.\nEOF\n)\"",
+  "gh pr create --title t --body \"$(cat <<'EOF'\n## Summary\nin case the key is in .env\ncase x in\nEOF\n)\"",
+  "git commit -m \"$(cat <<EOF\ncase of .env\ncase x in x) echo y;; esac\nEOF\n)\"",
+]) {
+  ok(`#435 allow (no case at command position, or no secret): ${command}`, !detectSecretRead('Bash', { command }));
+}
+{
+  const r = runHook('Bash', { command: 'echo "$(case x in x) cat .env;; esac)"' });
+  ok('#435 hook denies a case in a substitution with the unmodelled code', r.code === 2 && JSON.parse(r.out).code === 'SECRET_READ_UNMODELLED_CONSTRUCT');
+  const msg = "git commit -m \"$(cat <<'EOF'\nin case the key is in .env\nEOF\n)\"";
+  ok('#435 hook allows a commit message heredoc that mentions .env', runHook('Bash', { command: msg }).code === 0);
+  const big = Array.from({ length: 3000 }, (_, i) => `echo "$(case x${i} in x) echo y;; esac)"`).join('\n');
+  const t = Date.now();
+  detectSecretRead('Bash', { command: big });
+  ok('#435 many case substitutions are scanned fast', Date.now() - t < 3000);
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);

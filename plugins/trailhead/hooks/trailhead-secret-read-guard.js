@@ -146,6 +146,13 @@
 // An operand that an expansion reduces to a secret name (`${x:-.env}`, `$'.env'`, `.env${}`) is
 // blocked as unmodelled (expansionSecret): only the WHOLE operand is reduced, so quoted prose, a
 // search pattern and `${x}.env` pass.
+// A `case` run at command position inside a `$(..)` / backtick substitution (`echo "$(case x in x)
+// cat .env;; esac)"`: the `)` of the pattern closes the substitution, so the rest of the body is
+// never scanned) is blocked as unmodelled next to a secret-looking piece in the statements;
+// prose and heredoc bodies (a commit message saying "in case the key is in .env") do not count.
+// lib/shell-scan.js is unchanged. The new unmodelled hits are launcher-command-string,
+// shell-script-on-stdin, expansion-secret-name and case-in-substitution (plus the existing
+// wrapped-nested-shell for a shell behind a launcher).
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -1113,6 +1120,28 @@ function crudeSecretToken(text) {
   return null;
 }
 
+// #435: the unmodelled-hit shape for a `case` inside a command substitution.
+const CASE_SUBSTITUTION_UNMODELLED = (sample) => ({
+  id: 'case-in-substitution',
+  label: 'a `case` inside a command substitution (its `)` closes the substitution early)',
+  hint: 'move the `case` out of the substitution, or use if/elif',
+  sample,
+});
+
+// #435: does a substitution body run a `case` as a command? Only at command position: the first
+// word of one of its statements (after reserved words), never in prose or a heredoc body (the
+// splitter keeps heredoc bodies out of the statements).
+function bodyRunsCase(body) {
+  if (!/\bcase\b/.test(body)) return false;
+  for (const stmt of splitStatementsWithSeparators(body)) {
+    const tokens = tokenize(stmt.text);
+    let i = 0;
+    while (i < tokens.length && (LEADING_KEYWORDS.has(tokens[i]) || tokens[i] === '{' || tokens[i] === '(')) i++;
+    if (i < tokens.length && unquoteWord(tokens[i]) === 'case') return true;
+  }
+  return false;
+}
+
 // #223: shells that read a script from stdin (closed set, no wrappers).
 const STDIN_SCRIPT_INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 // Reserved words that may precede the command word (no grouping, no wrappers).
@@ -1248,7 +1277,17 @@ function scanBashForSecretPath(cmd, ctx) {
     // #214: a statement cut inside `"$(..)"` loses the closing context, and a
     // double-quoted token hides its body from the per-token walk; scan each
     // outermost substitution body as a command of its own (nested ones next).
-    for (const body of substitutionBodies(text)) work.push({ text: body, depth: depth + 1 });
+    let casePiece; // #435: computed once per text, only when a body runs a `case`
+    for (const body of substitutionBodies(text)) {
+      work.push({ text: body, depth: depth + 1 });
+      if (casePiece === undefined && bodyRunsCase(body)) {
+        // the secret-looking piece sits in the statements, not in a heredoc body (data)
+        const stmts = splitStatementsWithSeparators(text).map((e) => e.text).join(' ');
+        casePiece = crudeSecretPiece(stmts) || null;
+        if (casePiece) return { path: casePiece, unmodelled: CASE_SUBSTITUTION_UNMODELLED(stmts) };
+        casePiece = null;
+      }
+    }
     // #218: an unquoted heredoc body is data to the splitter, but the shell runs
     // the substitutions in it; a quoted delimiter makes the body literal.
     // (#223: a body already pushed whole as a command needs no second push.)
