@@ -704,6 +704,24 @@ function mkDepsWorld() {
   eq('post-sync write failure: the next call with a working fs runs the checks', [next.out.status, next.out.depsError, next.out.checksOk], ['current', undefined, true]);
   ok('post-sync write failure: the marker check ran then', fs.existsSync(w.marker));
 }
+{
+  // a read error other than ENOENT is an unreadable record, never "missing": the owed install is kept
+  const w = mkDepsWorld();
+  const before = fs.readFileSync(recordPath(w.work), 'utf8');
+  const unreadableFs = {
+    ...fs,
+    readFileSync: (p, ...rest) => {
+      if (String(p).includes('trailhead-deps-base')) throw Object.assign(new Error('EACCES: simulated read failure'), { code: 'EACCES' });
+      return fs.readFileSync(p, ...rest);
+    },
+  };
+  const s = pre(w.work, [], { fs: unreadableFs });
+  eq('unreadable record: flagged with no file list', [s.out.installRequired, s.out.lockfiles, s.out.checksOk], [true, [], false]);
+  eq('unreadable record: no depsError, nothing was written', s.out.depsError, undefined);
+  ok('unreadable record: a warning explains', s.out.warnings.some((x) => /deps record/.test(x)));
+  ok('unreadable record: the marker check did not run', !fs.existsSync(w.marker));
+  eq('unreadable record: the old record is unchanged', fs.readFileSync(recordPath(w.work), 'utf8'), before);
+}
 
 // --- end to end -----------------------------------------------------------------
 {
