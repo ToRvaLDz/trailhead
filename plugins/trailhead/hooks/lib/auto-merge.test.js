@@ -347,6 +347,22 @@ for (const [label, marker] of [['a matching marker', '#7 this ticket\n'], ['no m
   cleanup(ctx);
 }
 
+// --- cross-helper: base-preflight on the main checkout after a slot merge (#438) ---------
+{
+  const ctx = makeRepo();
+  const preflight = (extra) => JSON.parse(spawnSync('node', [preflightPath, '--repo', ctx.repo, '--no-fetch', ...extra], { encoding: 'utf8' }).stdout.trim());
+  const first = preflight([]);
+  ok('cross-helper: the preflight before the merge leaves a record and is clean', first.status === 'current' && first.installRequired === false);
+  makeSlot(ctx, 7, 'package-lock.json', '{}\n');
+  ok('cross-helper: the slot merge lands', merge(ctx.repo, 7).json.status === 'merged');
+  const after = preflight([]);
+  ok('cross-helper: the main checkout is flagged after the merge', after.installRequired === true && after.checksOk === false && after.lockfiles.length === 1 && after.lockfiles[0] === 'package-lock.json');
+  const again = merge(ctx.repo, 7);
+  ok('cross-helper: an already-merged retry leaves it flagged', again.json.status === 'already-merged' && preflight([]).installRequired === true);
+  ok('cross-helper: --installed settles it', preflight(['--installed']).installRequired === false);
+  cleanup(ctx);
+}
+
 // --- recover ---------------------------------------------------------------------------
 {
   const ctx = makeRepo();
