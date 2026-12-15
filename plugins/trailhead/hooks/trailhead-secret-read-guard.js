@@ -128,6 +128,12 @@
 // guard unable to know the file is still the judged one when the read runs (an earlier
 // statement could swap it), so no exemption. `<rev>:<path>` and search verbs stay blocked. Any error, a missing cwd or git, or an unconfigured project: today's behaviour.
 //
+// #435: an upload operand sends a file's content to a remote host, and its marker used to hide
+// the secret name: `@f`, `name=@f`, `name=<f` (curl -d/-F/--json, httpie, gh api -F; a `;type=..`
+// suffix cut, one inner quote layer peeled, glued `-d@f` and `--data=@f` included) and, for curl /
+// http / https / xh only, `name@f`; see isSecretUpload. A looser `name@f` for every command would
+// block `git log --author=a@.env.local`.
+//
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
 // trailhead-search-guard.js's job) — it only asks "does any token here
@@ -192,6 +198,31 @@ function isSecretPathArg(t) {
   if (isSecretBasename(basename(bare))) return true;
   const colon = bare.indexOf(':');
   return colon !== -1 && isSecretBasename(basename(bare.slice(colon + 1)));
+}
+
+// #435: an upload operand names the file whose content the command sends: `@f`, `name=@f`
+// and `name=<f` (curl -d/-F, httpie, gh api -F), and `name@f` for the verbs below. The marker
+// used to hide the secret basename. A `;type=..` suffix is cut and one inner quote layer peeled.
+const UPLOAD_AT_RE = /^@(.+)$/s;
+const UPLOAD_NAME_EQ_RE = /^[\w.[\]-]+=[@<](.+)$/s;
+const UPLOAD_NAME_AT_RE = /^[\w.[\]-]+@(.+)$/s;
+const NAME_AT_VERBS = new Set(['curl', 'http', 'https', 'xh']);
+
+// The file an upload-shaped word points at (null when the word is not one). `nameAt`: also
+// accept `name@f`.
+function uploadFile(word, nameAt) {
+  const w = unquoteWord(word);
+  const m = UPLOAD_AT_RE.exec(w) || UPLOAD_NAME_EQ_RE.exec(w) || (nameAt ? UPLOAD_NAME_AT_RE.exec(w) : null);
+  if (!m) return null;
+  const semi = m[1].indexOf(';');
+  return unquoteWord(semi === -1 ? m[1] : m[1].slice(0, semi));
+}
+
+// Is `t`, read as an operand of `bin`, an upload operand that points at a secret file? (Never
+// exempted: the content leaves the machine.)
+function isSecretUpload(t, bin) {
+  const file = uploadFile(t, NAME_AT_VERBS.has(bin));
+  return !!file && isSecretPathArg(file);
 }
 
 // --- Bash leg: quote-aware, statement-based scan -----------------------------
@@ -437,7 +468,7 @@ function scanJqArgs(args, ex) {
 // redirect target. Returns the offending token or null. `exemptFlags` (#180)
 // names flags whose value must be skipped entirely rather than scanned, in
 // both the `--flag=value` and spaced `--flag value` forms.
-function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex) {
+function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
   const exempt = exemptFlags || NO_EXEMPT_FLAGS;
   const skip = skipIndices || NO_SKIP;
   for (let i = 0; i < tokens.length; i++) {
@@ -472,6 +503,7 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex) {
         if (exempt.has(flagName)) continue; // #180: value never scanned
         const val = t.slice(eq + 1);
         if (isSecretPathArg(val) && !exemptAllows(ex, val, false)) return val;
+        if (isSecretUpload(val, bin)) return val; // #435: `--data=@.env`, `--form=f=@.env`
         continue;
       }
       // #180: exempt flag's separate-token value is skipped entirely, not
@@ -494,6 +526,10 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex) {
         if (VALUE_FLAGS.has(shortFlag)) {
           const glued = t.slice(2);
           if (isSecretPathArg(glued) && !exemptAllows(ex, glued, false)) return glued;
+        } else {
+          // #435: glued upload operand (`-d@.env`; a glued `-Ff=@.env` has an `=` and is read above)
+          const file = uploadFile(t.slice(2), false);
+          if (file && isSecretPathArg(file)) return t.slice(2);
         }
       }
       continue; // some other flag: not itself a file operand
@@ -501,6 +537,7 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex) {
 
     // Plain positional (file operand or search pattern token).
     if (isSecretPathArg(t) && !exemptAllows(ex, t, false)) return t;
+    if (isSecretUpload(t, bin)) return t; // #435: upload operand
   }
   return null;
 }
@@ -912,7 +949,7 @@ function scanStatementForSecretPath(stmt, ctx) {
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
   // #376: l'esenzione vale solo al livello alto e prima di ogni cd (ctx assente nei contesti annidati).
   const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
-  const plain = scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex);
+  const plain = scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex, bin);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
