@@ -227,7 +227,7 @@ function isSecretPathArg(t) {
 // used to hide the secret basename. A `;type=..` suffix is cut and one inner quote layer peeled.
 const UPLOAD_AT_RE = /^@(.+)$/s;
 const UPLOAD_NAME_EQ_RE = /^[\w.[\]-]+=[@<](.+)$/s;
-const UPLOAD_NAME_AT_RE = /^[\w.[\]-]+@(.+)$/s;
+const UPLOAD_NAME_AT_RE = /^[\w.[\]-]+(?:@|:=@|==@|:@)(.+)$/s; // + httpie `name:=@f`, `name==@f`, `name:@f`
 const NAME_AT_VERBS = new Set(['curl', 'http', 'https', 'xh']);
 
 // The file an upload-shaped word points at (null when the word is not one). `nameAt`: also

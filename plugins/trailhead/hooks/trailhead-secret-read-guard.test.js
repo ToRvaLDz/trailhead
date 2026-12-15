@@ -933,4 +933,12 @@ for (const command of [
   ok(`#435 allow (option value / env prefix / message heredoc): ${command}`, !detectSecretRead('Bash', { command }));
 }
 
+// #435 review W1: httpie's `name:=@f`, `name==@f` and `name:@f` for curl / http / https / xh only.
+for (const command of ['http POST x a:=@.env', 'http POST x a:=@.env.local', 'http POST x a==@.env', 'http POST x a:@.env', 'xh POST x a:=@.env', 'https x a==@.env.local']) {
+  ok(`#435 deny (httpie file field): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+for (const command of ['http POST x a:=@data.json', 'http POST x a:=@.env.example', 'http POST x a:=1', 'http POST x a==@data.json', 'echo a:=@.env.local', 'git log a:@.env']) {
+  ok(`#435 allow (httpie look-alike): ${command}`, !detectSecretRead('Bash', { command }));
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);
