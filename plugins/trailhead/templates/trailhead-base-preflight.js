@@ -7,7 +7,7 @@
 //
 // CLI:
 //   node trailhead-base-preflight.js --repo <working-root> [--config-root <project-root>]
-//        [--trunk <name>] [--sync] [--no-fetch]
+//        [--trunk <name>] [--sync] [--no-fetch] [--installed]
 // --config-root is the original checkout the effective config was loaded from
 // (defaults to --repo); a worktree/clone workspace never re-resolves config.
 //
@@ -28,12 +28,23 @@
 // (${CLAUDE_CONFIG_DIR:-~/.claude}/trailhead/config.json) as a whole value. Each
 // command runs with `sh -c` at --repo after any sync. Not run on unverified,
 // trunk-diverged, error, conflict, dirty, sync-failed.
+// Dependencies (#438): one SHA per checkout (git-path trailhead-deps-base, separate for
+// each linked worktree) records the commit whose lockfiles the installed dependencies
+// are assumed to match. With no record, the baseline is the pre-sync HEAD. When a known
+// lockfile differs between the record and HEAD, the result carries installRequired: true
+// and the changed paths in lockfiles, no check runs and checksOk is false; every later
+// call repeats it until --installed (passed only after a successful install) moves the
+// record to HEAD. An unreadable record or a missing baseline commit is flagged with an
+// empty lockfiles list. A record write that fails sets depsError, runs no check and
+// leaves the old record in place.
 // Prints one JSON line:
 //   {"status","trunk","base","behind","ahead","method"?,"pulled"?,"testsRequired",
-//    "conflicts":[],"checks":[{command,ok,code,output}],"checksOk","checksError"?,"warnings":[],"message"?}
+//    "conflicts":[],"installRequired","lockfiles":[],"depsError"?,
+//    "checks":[{command,ok,code,output}],"checksOk","checksError"?,"warnings":[],"message"?}
 //   status: current | behind | synced | unverified | trunk-diverged | dirty | conflict |
 //           sync-failed | error | skipped
-// Fail closed: only current and synced (with checksOk) let the caller go on.
+// Fail closed: only current and synced (with checksOk) let the caller go on; with
+// installRequired or depsError set no check ran, so checksOk false is not a failed check.
 // Exit 0 whenever a JSON line is printed; exit 2 only on a usage error.
 
 const fs = require('fs');
@@ -45,7 +56,15 @@ const { gitEnv } = require('./trailhead-git-env.js');
 const CONFIG_REL = path.join('.trailhead', 'config.json');
 const CHECK_TIMEOUT_MS = 300000;
 const OUTPUT_TAIL = 2000;
-const FLAGS = ['sync', 'no-fetch'];
+const FLAGS = ['sync', 'no-fetch', 'installed'];
+const DEPS_RECORD = 'trailhead-deps-base';
+// Lockfile basenames, matched at any depth. Cargo.lock and go.sum are left out on
+// purpose: those tools resolve dependencies at build time, so there is nothing to reinstall.
+const LOCKFILES = new Set([
+  'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb',
+  'poetry.lock', 'uv.lock', 'pdm.lock', 'Pipfile.lock', 'Gemfile.lock', 'composer.lock', 'Podfile.lock',
+]);
+const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const VALUED = ['repo', 'config-root', 'trunk'];
 
 function parseArgs(argv) {
@@ -208,6 +227,71 @@ function runChecks(list, repo, env) {
   return results;
 }
 
+// Where the deps record lives for this checkout (per worktree); null when git cannot say.
+function depsRecordPath(G, repo) {
+  const r = G(['rev-parse', '--git-path', DEPS_RECORD]);
+  return r.ok && r.out ? path.resolve(repo, r.out) : null;
+}
+
+// { state: 'missing' } | { state: 'ok', sha } | { state: 'bad' }
+function readDepsRecord(file, fs_) {
+  let text;
+  try {
+    text = fs_.readFileSync(file, 'utf8');
+  } catch (err) {
+    return err && err.code === 'ENOENT' ? { state: 'missing' } : { state: 'bad' };
+  }
+  const sha = text.trim();
+  return SHA_RE.test(sha) ? { state: 'ok', sha } : { state: 'bad' };
+}
+
+// Writes the record through a temporary file and a rename, so a failure keeps the old
+// record intact. Returns null on success, else the error message.
+function writeDepsRecord(file, sha, fs_) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  try {
+    fs_.writeFileSync(tmp, sha + '\n');
+    fs_.renameSync(tmp, file);
+    return null;
+  } catch (err) {
+    try { fs_.unlinkSync(tmp); } catch (_) { /* nothing to clean up */ }
+    return `cannot write the deps record ${file}: ${err && err.message ? err.message : err}`;
+  }
+}
+
+// Lockfiles that differ between `baseline` and HEAD. { files } or { error }.
+function changedLockfiles(G, baseline) {
+  if (!G(['rev-parse', '--verify', '-q', `${baseline}^{commit}`]).ok) return { error: `baseline commit ${baseline} not found` };
+  const r = G(['diff-tree', '-r', '--name-only', '-z', '--no-renames', baseline, 'HEAD']);
+  if (!r.ok) return { error: gitFailure(G, `cannot compare ${baseline} with HEAD`) };
+  return { files: r.out.split('\0').filter((f) => LOCKFILES.has(path.posix.basename(f))) };
+}
+
+// Compares the record with HEAD after any sync and moves it forward when no lockfile
+// changed. Sets installRequired / lockfiles / depsError on `result`.
+function settleDeps(G, file, record, result, warnings, fs_) {
+  const head = G(['rev-parse', 'HEAD']).out;
+  if (record.state !== 'ok') {
+    result.installRequired = true;
+    warnings.push('the deps record is unreadable; install the dependencies, then confirm with --installed');
+    return;
+  }
+  if (record.sha === head) return;
+  const diff = changedLockfiles(G, record.sha);
+  if (diff.error) {
+    result.installRequired = true;
+    warnings.push(`the deps record baseline cannot be compared (${diff.error}); install the dependencies, then confirm with --installed`);
+    return;
+  }
+  if (diff.files.length > 0) {
+    result.installRequired = true;
+    result.lockfiles = diff.files;
+    return;
+  }
+  const err = writeDepsRecord(file, head, fs_);
+  if (err) result.depsError = err;
+}
+
 const NO_CHECKS = new Set(['unverified', 'trunk-diverged', 'error', 'skipped', 'conflict', 'dirty', 'sync-failed']);
 
 function preflight(parsed, cwd, env, fs_) {
@@ -215,7 +299,7 @@ function preflight(parsed, cwd, env, fs_) {
   const configRoot = path.resolve(cwd, parsed['config-root'] || parsed.repo);
   const G = makeGit(repo, env);
   const warnings = [];
-  const result = { status: 'error', trunk: null, base: null, behind: 0, ahead: 0, testsRequired: false, conflicts: [], checks: [], checksOk: false, warnings };
+  const result = { status: 'error', trunk: null, base: null, behind: 0, ahead: 0, testsRequired: false, conflicts: [], installRequired: false, lockfiles: [], checks: [], checksOk: false, warnings };
 
   if (!G(['rev-parse', '--git-dir']).ok) return { ...result, message: `${repo} is not a git repository` };
   const trunk = detectTrunk(parsed.trunk, G);
@@ -254,6 +338,17 @@ function preflight(parsed, cwd, env, fs_) {
   if (fetchFailed) result.message = `could not fetch origin/${trunk}; the distance is not verified`;
   if (picked.diverged) result.message = `local ${trunk} and origin/${trunk} have diverged; reconcile the trunk first`;
 
+  // The deps record: --installed confirms, a missing record starts at the pre-sync HEAD.
+  const depsFile = depsRecordPath(G, repo);
+  if (!depsFile) return { ...result, status: 'error', depsError: 'cannot locate the deps record', message: 'cannot locate the deps record' };
+  let record = readDepsRecord(depsFile, fs_);
+  if (parsed.installed || record.state === 'missing') {
+    const sha = G(['rev-parse', 'HEAD']).out;
+    const err = writeDepsRecord(depsFile, sha, fs_);
+    if (err) return { ...result, status: 'error', depsError: err, message: err, installRequired: Boolean(parsed.installed) };
+    record = { state: 'ok', sha };
+  }
+
   if (parsed.sync && result.status === 'behind') {
     const s = sync(G, { trunk, head, base: picked.base, ahead: result.ahead, behind: result.behind, warnings });
     Object.assign(result, s);
@@ -265,7 +360,9 @@ function preflight(parsed, cwd, env, fs_) {
     }
   }
 
-  if (!NO_CHECKS.has(result.status)) {
+  settleDeps(G, depsFile, record, result, warnings, fs_);
+
+  if (!NO_CHECKS.has(result.status) && !result.installRequired && !result.depsError) {
     let cfg = readChecks(path.join(configRoot, CONFIG_REL), fs_);
     if (cfg.state === 'unset') cfg = readChecks(globalConfigPath(env), fs_);
     if (cfg.state === 'invalid') {
@@ -296,7 +393,7 @@ function main(argv, { cwd, stdout, env, fs: fsMod } = {}) {
   try {
     result = preflight(parsed, cwd_, env_, fs_);
   } catch (err) {
-    result = { status: 'error', trunk: null, base: null, behind: 0, ahead: 0, testsRequired: false, conflicts: [], checks: [], checksOk: false, warnings: [], message: 'error: ' + (err && err.message ? err.message : String(err)) };
+    result = { status: 'error', trunk: null, base: null, behind: 0, ahead: 0, testsRequired: false, conflicts: [], installRequired: false, lockfiles: [], checks: [], checksOk: false, warnings: [], message: 'error: ' + (err && err.message ? err.message : String(err)) };
   }
   out.write(JSON.stringify(result) + '\n');
   return 0;

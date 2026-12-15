@@ -60,14 +60,34 @@ function advanceOrigin(world, n, file = 'upstream.txt') {
   return git(other, 'rev-parse', 'HEAD');
 }
 
-function run(argv, { env = {}, cwd = '/' } = {}) {
+// Pushes one commit to the origin trunk; a null value deletes the file.
+function pushFiles(world, changes, msg = 'upstream change') {
+  const other = mktmp();
+  execFileSync('git', ['clone', '-q', world.origin, other], { stdio: 'ignore' });
+  identify(other);
+  git(other, 'checkout', '-q', world.trunk);
+  for (const [rel, content] of Object.entries(changes)) {
+    if (content === null) {
+      git(other, 'rm', '-q', rel);
+    } else {
+      fs.mkdirSync(path.dirname(path.join(other, rel)), { recursive: true });
+      fs.writeFileSync(path.join(other, rel), content);
+      git(other, 'add', rel);
+    }
+  }
+  git(other, 'commit', '-q', '-m', msg);
+  git(other, 'push', '-q', 'origin', world.trunk);
+  return git(other, 'rev-parse', 'HEAD');
+}
+
+function run(argv, { env = {}, cwd = '/', fs: fsMod } = {}) {
   const chunks = [];
   const errChunks = [];
   const realErr = process.stderr.write.bind(process.stderr);
   process.stderr.write = (s) => { errChunks.push(String(s)); return true; };
   let code;
   try {
-    code = main(argv, { cwd, env: { HOME: '/nonexistent-home', ...env }, stdout: { write: (s) => chunks.push(s) } });
+    code = main(argv, { cwd, env: { HOME: '/nonexistent-home', ...env }, stdout: { write: (s) => chunks.push(s) }, fs: fsMod });
   } finally {
     process.stderr.write = realErr;
   }
@@ -86,6 +106,15 @@ const inProgress = (dir) => {
   const gd = git(dir, 'rev-parse', '--absolute-git-dir');
   return ['rebase-merge', 'rebase-apply', 'MERGE_HEAD'].some((n) => fs.existsSync(path.join(gd, n)));
 };
+const recordPath = (dir) => path.resolve(dir, git(dir, 'rev-parse', '--git-path', 'trailhead-deps-base'));
+// An fs whose writes to the deps record fail, forced without permission tricks (root ignores them).
+const failingFs = () => ({
+  ...fs,
+  writeFileSync: (p, ...rest) => {
+    if (String(p).includes('trailhead-deps-base')) throw Object.assign(new Error('EACCES: simulated write failure'), { code: 'EACCES' });
+    return fs.writeFileSync(p, ...rest);
+  },
+});
 const cleanTree = (dir) => git(dir, 'status', '--porcelain', '--untracked-files=no') === '';
 
 // --- parseArgs -----------------------------------------------------------------
@@ -96,6 +125,8 @@ ok('parseArgs: value needed', parseArgs(['--repo']).error !== undefined);
   const a = parseArgs(['--repo', 'r', '--config-root', 'c', '--trunk', 't', '--sync', '--no-fetch']);
   eq('parseArgs: full', a, { repo: 'r', 'config-root': 'c', trunk: 't', sync: true, 'no-fetch': true });
 }
+
+eq('parseArgs: --installed is a flag', parseArgs(['--repo', 'r', '--installed']), { repo: 'r', installed: true });
 
 // --- usage errors --------------------------------------------------------------
 {
@@ -491,6 +522,187 @@ ok('parseArgs: value needed', parseArgs(['--repo']).error !== undefined);
   identify(solo);
   commitFile(solo, 'a.txt', 'a\n', 'init');
   eq('no remotes at all: no warning', pre(solo).out.warnings, []);
+}
+
+// --- lockfile change after a sync: install owed, kept across calls (#438) -----------
+// A world whose first preflight already left the deps record, plus a check that
+// touches a marker file so "no check ran" is observable.
+function mkDepsWorld() {
+  const w = mkWorld();
+  const marker = path.join(w.work, 'check-ran');
+  writeConfig(w.work, { preflight: { checks: [`touch ${marker}`] } });
+  const first = pre(w.work);
+  eq('deps setup: first call is current and clean', [first.out.status, first.out.installRequired, first.out.checksOk], ['current', false, true]);
+  fs.rmSync(marker);
+  return { ...w, marker };
+}
+{
+  const w = mkDepsWorld();
+  pushFiles(w, { 'package-lock.json': '{}\n' });
+  const s = pre(w.work, ['--sync']);
+  eq('lockfile: status stays synced', [s.out.status, s.out.method, s.out.pulled, s.out.testsRequired], ['synced', 'ff', 1, true]);
+  eq('lockfile: flagged with the file', [s.out.installRequired, s.out.lockfiles], [true, ['package-lock.json']]);
+  eq('lockfile: checksOk false', s.out.checksOk, false);
+  eq('lockfile: no check result', s.out.checks, []);
+  ok('lockfile: the marker check did not run', !fs.existsSync(w.marker));
+  eq('lockfile: no depsError', s.out.depsError, undefined);
+
+  // a plain re-run says current but the install is still owed
+  const again = pre(w.work);
+  eq('lockfile re-run: status current, still flagged', [again.out.status, again.out.installRequired, again.out.lockfiles], ['current', true, ['package-lock.json']]);
+  eq('lockfile re-run: checksOk false', again.out.checksOk, false);
+  ok('lockfile re-run: the marker check did not run', !fs.existsSync(w.marker));
+
+  // the confirmation lets the checks run; the next plain call is clean
+  const done = pre(w.work, ['--installed']);
+  eq('--installed: clean and the checks ran', [done.out.installRequired, done.out.lockfiles, done.out.checksOk], [false, [], true]);
+  ok('--installed: the marker check ran', fs.existsSync(w.marker));
+  fs.rmSync(w.marker);
+  const next = pre(w.work);
+  eq('--installed: the next plain call is clean', [next.out.installRequired, next.out.checksOk], [false, true]);
+  ok('--installed: the next plain call runs the checks', fs.existsSync(w.marker));
+  fs.rmSync(w.marker);
+
+  // a further lockfile change brought by a sync flags again in the same call
+  pushFiles(w, { 'package-lock.json': '{"v":2}\n' });
+  const again2 = pre(w.work, ['--sync', '--installed']);
+  eq('--sync --installed: a new trunk lockfile change is flagged again', [again2.out.status, again2.out.installRequired, again2.out.lockfiles], ['synced', true, ['package-lock.json']]);
+  ok('--sync --installed: the marker check did not run', !fs.existsSync(w.marker));
+}
+{
+  const w = mkDepsWorld();
+  pushFiles(w, { 'app/pnpm-lock.yaml': 'a\n', 'docs/readme.txt': 'r\n' });
+  const s = pre(w.work, ['--sync']);
+  eq('nested lockfile: listed by its full path', [s.out.installRequired, s.out.lockfiles], [true, ['app/pnpm-lock.yaml']]);
+  eq('nested lockfile: confirmed', pre(w.work, ['--installed']).out.installRequired, false);
+
+  // a renamed directory lists both paths
+  pushFiles(w, { 'app/pnpm-lock.yaml': null, 'web/pnpm-lock.yaml': 'a\n' });
+  const moved = pre(w.work, ['--sync']);
+  eq('renamed lockfile: both paths listed', [moved.out.installRequired, [...moved.out.lockfiles].sort()], [true, ['app/pnpm-lock.yaml', 'web/pnpm-lock.yaml']]);
+  eq('renamed lockfile: confirmed', pre(w.work, ['--installed']).out.installRequired, false);
+
+  // a deleted lockfile is listed
+  pushFiles(w, { 'web/pnpm-lock.yaml': null });
+  const gone = pre(w.work, ['--sync']);
+  eq('deleted lockfile: listed', [gone.out.installRequired, gone.out.lockfiles], [true, ['web/pnpm-lock.yaml']]);
+}
+{
+  // a sync with no lockfile change is not flagged and runs the checks
+  const w = mkDepsWorld();
+  pushFiles(w, { 'src/code.txt': 'c\n', 'package.json': '{}\n' });
+  const s = pre(w.work, ['--sync']);
+  eq('no lockfile: not flagged', [s.out.status, s.out.installRequired, s.out.lockfiles, s.out.checksOk], ['synced', false, [], true]);
+  ok('no lockfile: the checks ran', fs.existsSync(w.marker));
+}
+{
+  // a rebase where only the ticket's commit changed the lockfile, first record: not flagged
+  const w = mkWorld();
+  const marker = path.join(w.work, 'check-ran');
+  writeConfig(w.work, { preflight: { checks: [`touch ${marker}`] } });
+  git(w.work, 'checkout', '-q', '-b', 'trailhead/t20');
+  commitFile(w.work, 'package-lock.json', '{}\n', 'ticket lockfile');
+  advanceOrigin(w, 2);
+  const s = pre(w.work, ['--sync']);
+  eq('ticket-only lockfile: rebased and not flagged', [s.out.status, s.out.method, s.out.installRequired], ['synced', 'rebase', false]);
+  ok('ticket-only lockfile: the checks ran', fs.existsSync(marker));
+}
+{
+  // the same on a checkout that already has a record: flagged
+  const w = mkDepsWorld();
+  git(w.work, 'checkout', '-q', '-b', 'trailhead/t21');
+  commitFile(w.work, 'package-lock.json', '{}\n', 'ticket lockfile');
+  advanceOrigin(w, 1);
+  const s = pre(w.work, ['--sync']);
+  eq('ticket lockfile with a record: flagged', [s.out.status, s.out.installRequired, s.out.lockfiles], ['synced', true, ['package-lock.json']]);
+}
+{
+  // a conflict leaves nothing flagged on the next call
+  const w = mkDepsWorld();
+  commitFile(w.work, 'clash.txt', 'local\n', 'local clash');
+  pushFiles(w, { 'clash.txt': 'remote\n', 'package-lock.json': '{}\n' });
+  const s = pre(w.work, ['--sync']);
+  eq('conflict: status', s.out.status, 'conflict');
+  const next = pre(w.work);
+  eq('conflict: the next call without a sync is not flagged', [next.out.status, next.out.installRequired, next.out.lockfiles], ['behind', false, []]);
+}
+{
+  // a sync-failed leaves nothing flagged on the next call
+  const w = mkDepsWorld();
+  pushFiles(w, { 'blocker.txt': 'theirs\n', 'package-lock.json': '{}\n' });
+  fs.writeFileSync(path.join(w.work, 'blocker.txt'), 'mine\n');
+  const s = pre(w.work, ['--sync']);
+  eq('sync-failed: status', s.out.status, 'sync-failed');
+  const next = pre(w.work);
+  eq('sync-failed: the next call without a sync is not flagged', [next.out.status, next.out.installRequired, next.out.lockfiles], ['behind', false, []]);
+}
+{
+  // an unreadable record or a missing baseline commit is never "nothing changed"
+  const w = mkDepsWorld();
+  fs.writeFileSync(recordPath(w.work), 'not a sha\n');
+  const bad = pre(w.work);
+  eq('garbage record: flagged with no file list', [bad.out.installRequired, bad.out.lockfiles, bad.out.checksOk], [true, [], false]);
+  ok('garbage record: a warning explains', bad.out.warnings.some((x) => /deps record/.test(x)));
+  ok('garbage record: the marker check did not run', !fs.existsSync(w.marker));
+  fs.writeFileSync(recordPath(w.work), `${'0123456789'.repeat(4)}\n`);
+  const missing = pre(w.work);
+  eq('missing baseline commit: flagged with no file list', [missing.out.installRequired, missing.out.lockfiles, missing.out.checksOk], [true, [], false]);
+  ok('missing baseline commit: a warning explains', missing.out.warnings.some((x) => /deps record/.test(x)));
+  const fixed = pre(w.work, ['--installed']);
+  eq('garbage record: --installed replaces it', [fixed.out.installRequired, fixed.out.checksOk], [false, true]);
+}
+{
+  // a pending record in one worktree does not flag another
+  const w = mkDepsWorld();
+  const ws = path.join(mktmp(), 'ws');
+  git(w.work, 'worktree', 'add', '-q', '-b', 'trailhead/t22', ws);
+  eq('worktree: its own first record is clean', pre(ws).out.installRequired, false);
+  pushFiles(w, { 'yarn.lock': 'y\n' });
+  eq('worktree: the main checkout is flagged', pre(w.work, ['--sync']).out.installRequired, true);
+  const other = pre(ws);
+  eq('worktree: the other worktree is not', [other.out.status, other.out.installRequired], ['behind', false]);
+  eq('worktree: the main checkout stays flagged', pre(w.work).out.installRequired, true);
+}
+{
+  // write failure on the first baseline: nothing syncs, the measured distance is kept
+  const w = mkWorld();
+  const marker = path.join(w.work, 'check-ran');
+  writeConfig(w.work, { preflight: { checks: [`touch ${marker}`] } });
+  advanceOrigin(w, 2);
+  const head = git(w.work, 'rev-parse', 'HEAD');
+  const s = pre(w.work, ['--sync'], { fs: failingFs() });
+  eq('first baseline write failure: error with depsError', [s.out.status, typeof s.out.depsError, s.out.checksOk], ['error', 'string', false]);
+  eq('first baseline write failure: HEAD unmoved', git(w.work, 'rev-parse', 'HEAD'), head);
+  eq('first baseline write failure: distance kept', [s.out.trunk, s.out.base, s.out.behind], ['main', 'origin/main', 2]);
+  ok('first baseline write failure: the marker check did not run', !fs.existsSync(marker));
+  ok('first baseline write failure: no record left', !fs.existsSync(recordPath(w.work)));
+}
+{
+  // write failure on --installed: no sync, the old record stays, the install stays owed
+  const w = mkDepsWorld();
+  pushFiles(w, { 'package-lock.json': '{}\n' });
+  eq('--installed failure setup: flagged', pre(w.work, ['--sync']).out.installRequired, true);
+  advanceOrigin(w, 1);
+  const head = git(w.work, 'rev-parse', 'HEAD');
+  const s = pre(w.work, ['--sync', '--installed'], { fs: failingFs() });
+  eq('--installed write failure: error, depsError, install still owed', [s.out.status, typeof s.out.depsError, s.out.installRequired, s.out.checksOk], ['error', 'string', true, false]);
+  eq('--installed write failure: no sync ran', git(w.work, 'rev-parse', 'HEAD'), head);
+  ok('--installed write failure: the marker check did not run', !fs.existsSync(w.marker));
+  const plain = pre(w.work);
+  eq('--installed write failure: a plain call with a working fs is still flagged', [plain.out.installRequired, plain.out.lockfiles], [true, ['package-lock.json']]);
+}
+{
+  // write failure moving the record after a successful sync: the base moved and says so
+  const w = mkDepsWorld();
+  const tip = pushFiles(w, { 'src/code.txt': 'c\n' });
+  const s = pre(w.work, ['--sync'], { fs: failingFs() });
+  eq('post-sync write failure: still synced with its fields', [s.out.status, s.out.method, s.out.pulled, s.out.testsRequired], ['synced', 'ff', 1, true]);
+  eq('post-sync write failure: depsError set, checks off', [typeof s.out.depsError, s.out.checksOk], ['string', false]);
+  eq('post-sync write failure: HEAD at the new tip', git(w.work, 'rev-parse', 'HEAD'), tip);
+  ok('post-sync write failure: the marker check did not run', !fs.existsSync(w.marker));
+  const next = pre(w.work);
+  eq('post-sync write failure: the next call with a working fs runs the checks', [next.out.status, next.out.depsError, next.out.checksOk], ['current', undefined, true]);
+  ok('post-sync write failure: the marker check ran then', fs.existsSync(w.marker));
 }
 
 // --- end to end -----------------------------------------------------------------
