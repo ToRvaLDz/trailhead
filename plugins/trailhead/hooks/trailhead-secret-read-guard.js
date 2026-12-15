@@ -143,6 +143,9 @@
 // A shell with no `-c` and no script file that is fed a here-string (`bash <<< 'cat .env'`, glued
 // too), piped text or `<(..)` is blocked as unmodelled next to a secret-looking piece in the
 // pipeline's statements (stdinScriptHit); heredoc bodies stay on the precise #223 path.
+// An operand that an expansion reduces to a secret name (`${x:-.env}`, `$'.env'`, `.env${}`) is
+// blocked as unmodelled (expansionSecret): only the WHOLE operand is reduced, so quoted prose, a
+// search pattern and `${x}.env` pass.
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -235,6 +238,65 @@ function uploadFile(word, nameAt) {
 function isSecretUpload(t, bin) {
   const file = uploadFile(t, NAME_AT_VERBS.has(bin));
   return !!file && isSecretPathArg(file);
+}
+
+// #435: an operand the shell reduces to a secret name by an expansion: `${x:-.env}` (also `-`,
+// `:=`, `=`, `:+`, `+`: the default word), `$'.env'` (ANSI-C quoting), and a secret name followed
+// directly by an expansion (`.env${}`, `.env$x`: it may expand to nothing). An expansion at the
+// start of a path segment (`${APP}.env`) is assumed non-empty, so it does not make a name. Only
+// the WHOLE operand is reduced, so quoted prose and a search pattern are never read this way;
+// the caller blocks a hit as unmodelled (the guard does not emulate expansions).
+const EXPANSION_DEFAULT_RE = /\$\{(?:[A-Za-z_]\w*|\d+):?[-=+]([^{}]*)\}/g;
+const EXPANSION_ANY_RE = /\$(?:\{[^{}]*\}|[A-Za-z_]\w*|[0-9@*#?$!-])/g;
+const ANSI_C_RE = /\$'((?:[^'\\]|\\[^])*)'/g;
+const ANSI_C_ESCAPE_RE = /\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-9a-fA-F]{1,4}|[^])/g;
+const MAX_EXPANSION_PASSES = 8;
+
+function decodeAnsiC(text) {
+  return text.replace(ANSI_C_ESCAPE_RE, (_m, e) => {
+    if (/^x[0-9a-fA-F]/.test(e) || /^u/.test(e)) return String.fromCharCode(parseInt(e.slice(1), 16));
+    if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 0xff);
+    return { n: '\n', t: '\t', r: '\r' }[e] || e;
+  });
+}
+
+// The word after its ANSI-C quotes and default expansions are resolved, then unquoted, then
+// any other expansion dropped (or kept as a placeholder at the start of a path segment).
+function reduceExpansions(word) {
+  let w = word.replace(ANSI_C_RE, (_m, body) => decodeAnsiC(body));
+  for (let pass = 0; pass < MAX_EXPANSION_PASSES && w.includes('${'); pass++) {
+    const next = w.replace(EXPANSION_DEFAULT_RE, (_m, def) => def).replace(/\$\{\}/g, '');
+    if (next === w) break;
+    w = next;
+  }
+  const bare = unquoteWord(w);
+  return bare.replace(EXPANSION_ANY_RE, (_m, at) => (at === 0 || bare[at - 1] === '/' ? '\u0001' : ''));
+}
+
+function expansionSecret(t) {
+  const raw = String(t);
+  if (!raw.includes('$') || raw.startsWith("'")) return false; // no expansion, or a literal single-quoted word
+  // the walks strip a trailing `}` as grouping punctuation (stripTrailingPunct): close what it cut
+  const opens = raw.split('${').length - 1;
+  const closes = raw.split('}').length - 1;
+  const reduced = reduceExpansions(opens > closes ? raw + '}'.repeat(opens - closes) : raw);
+  return reduced !== unquoteWord(raw) && isSecretPathArg(reduced);
+}
+
+// The unmodelled-hit shape for such an operand.
+const EXPANSION_UNMODELLED = (sample) => ({
+  id: 'expansion-secret-name',
+  label: 'an operand that a shell expansion or $\'..\' quoting turns into a secret file name',
+  hint: 'write the file name plainly (a secret file cannot be read by the agent)',
+  sample,
+});
+
+// Turn a walk's hit into an unmodelled one when it came from an expansion: the plain checks
+// (secret path, upload operand) failed on it, only the reduced word is a secret name.
+function tagExpansionHit(hit, bin) {
+  if (!hit || typeof hit === 'object') return hit;
+  if (isSecretPathArg(hit) || isSecretUpload(hit, bin)) return hit;
+  return { path: hit, unmodelled: EXPANSION_UNMODELLED(hit) };
 }
 
 // --- Bash leg: quote-aware, statement-based scan -----------------------------
@@ -419,7 +481,7 @@ function jqShortCluster(t, st) {
 // Walks jq's arguments (verb excluded). Returns the secret token, null, or JQ_FALLBACK.
 function scanJqArgs(args, ex) {
   const st = { fromFile: false, programSeen: false, strings: false, optsEnded: false };
-  const secret = (t) => isSecretPathArg(t) && !exemptAllows(ex, t, false);
+  const secret = (t) => (isSecretPathArg(t) && !exemptAllows(ex, t, false)) || expansionSecret(t);
   for (let i = 0; i < args.length; i++) {
     const t = stripTrailingPunct(args[i]);
     if (!t) continue;
@@ -428,7 +490,7 @@ function scanJqArgs(args, ex) {
     if (redir) {
       const target = redir.target || stripTrailingPunct(args[i + 1] || '');
       if (!redir.target) i++;
-      if (target && isSecretPathArg(target) && !exemptAllows(ex, target, true)) return target;
+      if (target && ((isSecretPathArg(target) && !exemptAllows(ex, target, true)) || expansionSecret(target))) return target;
       continue;
     }
     if (/^\d*<<./.test(t) || /^\d*<<[<-]?$/.test(t)) return JQ_FALLBACK; // heredoc / here-string
@@ -497,13 +559,14 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
       const glued = redir.target;
       if (glued) {
         if (isSecretPathArg(glued) && !exemptAllows(ex, glued, true)) return glued;
+        if (expansionSecret(glued)) return glued; // #435
         continue;
       }
       const next = i + 1 < tokens.length ? stripTrailingPunct(tokens[i + 1]) : null;
       if (next && isSecretPathArg(next)) {
         if (!exemptAllows(ex, next, true)) return next;
         i++; // operando della redirect esente: non riletto come posizionale
-      }
+      } else if (next && expansionSecret(next)) return next; // #435
       continue;
     }
 
@@ -515,7 +578,7 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
         if (exempt.has(flagName)) continue; // #180: value never scanned
         const val = t.slice(eq + 1);
         if (isSecretPathArg(val) && !exemptAllows(ex, val, false)) return val;
-        if (isSecretUpload(val, bin)) return val; // #435: `--data=@.env`, `--form=f=@.env`
+        if (isSecretUpload(val, bin) || expansionSecret(val)) return val; // #435: `--data=@.env`, `--file=${x:-.env}`
         continue;
       }
       // #180: exempt flag's separate-token value is skipped entirely, not
@@ -527,7 +590,7 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
         if (next && !skip.has(i + 1) && isSecretPathArg(next)) {
           if (!exemptAllows(ex, next, false)) return next;
           i++;
-        }
+        } else if (next && !skip.has(i + 1) && expansionSecret(next)) return next; // #435
         continue;
       }
       // Glued short-option value (`-f.env`, finding #2): a single-dash flag
@@ -538,6 +601,7 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
         if (VALUE_FLAGS.has(shortFlag)) {
           const glued = t.slice(2);
           if (isSecretPathArg(glued) && !exemptAllows(ex, glued, false)) return glued;
+          if (expansionSecret(glued)) return glued; // #435
         } else {
           // #435: glued upload operand (`-d@.env`; a glued `-Ff=@.env` has an `=` and is read above)
           const file = uploadFile(t.slice(2), false);
@@ -549,7 +613,7 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
 
     // Plain positional (file operand or search pattern token).
     if (isSecretPathArg(t) && !exemptAllows(ex, t, false)) return t;
-    if (isSecretUpload(t, bin)) return t; // #435: upload operand
+    if (isSecretUpload(t, bin) || expansionSecret(t)) return t; // #435: upload operand, expansion
   }
   return null;
 }
@@ -1007,12 +1071,12 @@ function scanStatementForSecretPath(stmt, ctx) {
 
   const bin = basename(tokens[0]);
   if (SEARCH_VERBS.has(bin)) {
-    return scanArgsSkippingPattern(tokens.slice(1), SEARCH_VERB_CONFIG[bin], isSecretPathArg);
+    return tagExpansionHit(scanArgsSkippingPattern(tokens.slice(1), SEARCH_VERB_CONFIG[bin], (t) => isSecretPathArg(t) || expansionSecret(t)), bin);
   }
   // #381: jq has its own walk; an unknown form falls back to the generic walk below.
   if (bin === 'jq') {
     const jqHit = scanJqArgs(tokens.slice(1), ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null);
-    if (jqHit !== JQ_FALLBACK) return jqHit;
+    if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, bin);
   }
   // #180: docker/podman (incl. `docker compose` as a subcommand, and the
   // standalone docker-compose/podman-compose binaries) get --env-file's value
@@ -1020,7 +1084,7 @@ function scanStatementForSecretPath(stmt, ctx) {
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
   // #376: l'esenzione vale solo al livello alto e prima di ogni cd (ctx assente nei contesti annidati).
   const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
-  const plain = scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex, bin);
+  const plain = tagExpansionHit(scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex, bin), bin);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);

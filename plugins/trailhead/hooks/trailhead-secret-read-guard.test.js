@@ -851,4 +851,37 @@ for (const command of [
   ok('#435 hook allows a here-string with no secret', runHook('Bash', { command: "bash <<< 'echo hi'" }).code === 0);
 }
 
+// #435 C6: an operand that an expansion reduces to a secret name (`${x:-.env}`, `$'.env'`, a glued
+// empty `${}`) is blocked as unmodelled; multi-word text, a search pattern and `${x}.env` stay allowed.
+for (const command of [
+  'cat ${x:-.env}', "cat ${x:-$'.env'}", 'cat .env${}', "cat $'.env'", 'cat ${x:=.env}', 'cat ${x-.env}', 'cat ${x:-.env.local}',
+  'cat "${x:-.env}"', 'cat ${x:-app/.env}', 'cat ${x:-${y:-.env}}', 'cat .env$x', 'cat .env${x}.bak', 'grep k ${x:-.env}',
+  'cat < ${x:-.env}', 'cat <${x:-.env}', 'cat --file=${x:-.env}', 'cat -f ${x:-.env}', "cat $'\\x2eenv'", 'head -n1 ${x:-.secrets}',
+  'jq . ${x:-.env}', 'echo ${x:-.env}',
+]) {
+  ok(`#435 deny (expansion yields a secret name): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+ok('#435 expansion hit is unmodelled', detectSecretRead('Bash', { command: 'cat ${x:-.env}' }).unmodelled.id === 'expansion-secret-name');
+for (const command of [
+  'cat ${x:-.env.example}', 'cat ${APP}.env', 'cat ${x}.env', 'git commit -m "note ${x:-.env} here"', 'echo ${#x}', 'echo ${x%.env}',
+  'cat ${HOME}/notes', 'cat ${x:-default}', 'echo "${HOME}/.env.example"', "bash <<< 'echo ${x:-.env.example}'",
+  'grep ${x:-.env} f.txt', 'grep -e ${x:-.env} f.txt', "echo '${x:-.env}'", 'echo "note: ${x:-.env} here"', 'cat a${x}.env',
+  "cat <<EOF\n${x:-.env.example}\nEOF", 'echo "$(case x in x) echo y;; esac)"', 'VAR=${x:-default} make',
+]) {
+  ok(`#435 allow (expansion without a secret operand): ${command}`, !detectSecretRead('Bash', { command }));
+}
+{
+  const body = Array.from({ length: 400 }, (_, i) => `v${i}=\${x${i}:-default${i}}`).join('\n');
+  const t0 = Date.now();
+  const hit = detectSecretRead('Bash', { command: `bash <<'EOF'\n${body}\nEOF` });
+  ok('#435 a bash heredoc with a few hundred ${x:-default} lines stays allowed', !hit);
+  const big = Array.from({ length: 6000 }, (_, i) => `v${i}=\${x${i}:-default${i}} \${y:-\${z:-w${i}}}`).join('\n');
+  const t1 = Date.now();
+  detectSecretRead('Bash', { command: `bash <<'EOF'\n${big}\nEOF` });
+  ok('#435 a large heredoc of expansions is scanned fast', Date.now() - t1 < 3000 && t1 - t0 < 3000);
+  const r = runHook('Bash', { command: 'cat ${x:-.env}' });
+  ok('#435 hook denies an expansion with the unmodelled code', r.code === 2 && JSON.parse(r.out).code === 'SECRET_READ_UNMODELLED_CONSTRUCT');
+  ok('#435 hook allows cat ${x:-.env.example}', runHook('Bash', { command: 'cat ${x:-.env.example}' }).code === 0);
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);
