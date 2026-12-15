@@ -61,7 +61,7 @@ function mkrepo() {
   git(dir, ['init', '-q', '-b', 'main']);
   if (signing) {
     for (const [k, v] of [
-      ['gpg.format', 'ssh'], ['user.signingkey', signing.key],
+      ['gpg.format', 'ssh'], ['gpg.ssh.program', 'ssh-keygen'], ['user.signingkey', signing.key],
       ['gpg.ssh.allowedSignersFile', signing.allowed], ['log.showSignature', 'true'],
     ]) git(dir, ['config', '--local', k, v]);
   }
