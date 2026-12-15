@@ -153,6 +153,8 @@
 // lib/shell-scan.js is unchanged. The new unmodelled hits are launcher-command-string,
 // shell-script-on-stdin, expansion-secret-name and case-in-substitution (plus the existing
 // wrapped-nested-shell for a shell behind a launcher).
+// The launcher-string and stdin-script checks are deliberately not peeled through wrappers (`sudo watch
+// '..'`, `timeout 5 parallel ..`, a shell fed by a pipe behind `sudo`): an accepted limit (#226 stop criterion).
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -736,6 +738,21 @@ function nameOnlyTokenIndices(bin, tokens) {
 // shell can be told to execute a string.
 // #276: ogni token si legge come la shell esterna (`\\` dentro apici doppi diventa `\`)
 // prima del join, così la shell interna vede lo stesso testo.
+// #435: index of a short option cluster holding `c` (`-lc`) among the shell's LEADING options
+// (stmtTokens[0] is the shell), or -1. The first word that is not an option is a script file
+// and ends the options; the value of `-o` / `+o` / `-O` / `--rcfile` / `--init-file` (and of a
+// cluster ending in o / O) is skipped, as readsScriptFromStdin does.
+function clusterCIndex(stmtTokens) {
+  for (let k = 1; k < stmtTokens.length; k++) {
+    const t = unquoteWord(stmtTokens[k]);
+    if (SHELL_VALUE_OPTIONS.has(t)) { k++; continue; }
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(t)) return k;
+    if (!t.startsWith('-') && !t.startsWith('+')) return -1;
+    if (/^[-+][A-Za-z]+$/.test(t) && /[oO]$/.test(t)) k++;
+  }
+  return -1;
+}
+
 function extractNestedCommand(stmtTokens) {
   if (!stmtTokens.length) return null;
   const bin = basename(stmtTokens[0]);
@@ -745,7 +762,8 @@ function extractNestedCommand(stmtTokens) {
     return rest.map(unquoteWord).join(' ');
   }
   if (SHELL_DASH_C_VERBS.has(bin)) {
-    const cIdx = stmtTokens.indexOf('-c');
+    let cIdx = stmtTokens.indexOf('-c');
+    if (cIdx === -1) cIdx = clusterCIndex(stmtTokens); // #435: `-lc`, `-ic`, `-ec`
     if (cIdx === -1 || cIdx + 1 >= stmtTokens.length) return null;
     return stmtTokens.slice(cIdx + 1).map(unquoteWord).join(' ');
   }
@@ -1216,14 +1234,18 @@ const STDIN_SCRIPT_UNMODELLED = (sample) => ({
 // secret-looking piece in the statements' text it is blocked. Heredoc bodies stay on the precise
 // #223 path. Null when none.
 function stdinScriptHit(pipe) {
+  let texts;
+  let piece;
   for (let n = 0; n < pipe.length; n++) {
     const tokens = tokenize(pipe[n].text);
     const idx = interpreterIndex(tokens, true);
     if (idx === -1 || !readsScriptFromStdin(tokens, idx)) continue;
     const fed = n > 0 || tokens.slice(idx).some((t) => /<<</.test(t) || t.startsWith('<('));
     if (!fed) continue;
-    const texts = pipe.map((p) => p.text).join(' | ');
-    const piece = crudeSecretPiece(texts);
+    if (texts === undefined) { // the joined text and its piece are computed once per pipe
+      texts = pipe.map((p) => p.text).join(' | ');
+      piece = crudeSecretPiece(texts);
+    }
     if (piece) return { path: piece, unmodelled: STDIN_SCRIPT_UNMODELLED(texts) };
   }
   return null;

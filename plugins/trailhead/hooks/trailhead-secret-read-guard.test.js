@@ -941,4 +941,19 @@ for (const command of ['http POST x a:=@data.json', 'http POST x a:=@.env.exampl
   ok(`#435 allow (httpie look-alike): ${command}`, !detectSecretRead('Bash', { command }));
 }
 
+// #435 review W2: a short option cluster holding `c` (`-lc`, `-ic`, `-ec`, `-xlc`) is `-c`, but only
+// among the shell's leading options (a script file ends them).
+for (const command of [
+  "bash -lc 'cat .env'", "bash -ic 'cat .env'", "sh -ec 'cat .env'", "bash -xlc 'cat .env'", "bash -o pipefail -lc 'cat .env'",
+  'bash -lc "cat .env"', "zsh -lc 'cat .env'", "bash --login -c 'cat .env'",
+]) {
+  ok(`#435 deny (cluster -c): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+for (const command of [
+  "bash -lc 'echo hi'", "bash -lc 'npm test'", "bash -lc \"git commit -m 'read .env'\"", "bash build.sh -arch 'see .env'", 'bash -l script.sh',
+  "bash -o pipefail -lc 'echo hi'",
+]) {
+  ok(`#435 allow (cluster -c without a secret): ${command}`, !detectSecretRead('Bash', { command }));
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);
