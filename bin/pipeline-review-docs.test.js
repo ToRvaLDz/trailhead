@@ -76,7 +76,7 @@ ok('five axes wording kept', review.includes('Review on five axes:'));
 ok('paragraph exists', para.length > 0);
 ok('paragraph sits after the axes and before Classify', guardIdx >= 0 && paraIdx > guardIdx && paraIdx < classifyIdx);
 for (const sub of [
-  'git -C <repo> show --format= --name-only <sha>',
+  'git -C <repo> show --no-show-signature --format= --name-only <sha>',
   '`.github/workflows/*`',
   '`Dockerfile*`',
   '`docker-compose*`',

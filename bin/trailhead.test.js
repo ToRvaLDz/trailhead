@@ -452,7 +452,7 @@ const ticketEnginesSource181 = fs.readFileSync(path.join(sourceSkillsDir, 'trail
 ok("code-review.md states the Ticket diff heading sentence",
   codeReviewSource181.includes("**Ticket diff: review the ticket's own commits, never a range.**"));
 ok('code-review.md contains the exact per-commit read form',
-  codeReviewSource181.includes('git -C <repo> show --remerge-diff <sha>'));
+  codeReviewSource181.includes('git -C <repo> show --no-show-signature --remerge-diff <sha>'));
 ok('code-review.md does NOT contain the old range-scoped diff', !codeReviewSource181.includes('git diff <base>...HEAD'));
 ok('code-review.md does NOT contain the old "pin a fixed point" phrasing', !codeReviewSource181.includes('pin a fixed point'));
 ok('code-review.md states an empty set is an error', /\*\*An empty set is an error\*\*/.test(codeReviewSource181));
@@ -469,7 +469,7 @@ ok('code-review.md contains the pinned Ticket diff log command', !!codeReviewCmd
 const codeReviewLogCmd181 = codeReviewCmdMatch181 ? codeReviewCmdMatch181[0] : '';
 
 ok('verify.md contains the same per-commit read form as code-review.md',
-  verifySource181.includes('git -C <repo> show --remerge-diff <sha>'));
+  verifySource181.includes('git -C <repo> show --no-show-signature --remerge-diff <sha>'));
 ok('verify.md references the Ticket diff', verifySource181.includes('**Ticket diff**'));
 ok('verify.md references code-review.md as canonical', verifySource181.includes('code-review.md'));
 ok('verify.md does NOT contain the old range-scoped diff', !verifySource181.includes('git diff <base>...HEAD'));
@@ -582,7 +582,7 @@ ok('#181 log command returns exactly [a, f, merge] oldest-first for #18, even un
 const out7_181 = runShellGit181(substituted181(codeReviewLogCmd181, 7), fixedPatternTypeEnv181);
 ok('#181 log command returns empty output for a ticket with no commits', out7_181.trim() === '');
 
-const remergeCmd181 = 'git -C <repo> show --remerge-diff <sha>'
+const remergeCmd181 = 'git -C <repo> show --no-show-signature --remerge-diff <sha>'
   .replace('<repo>', JSON.stringify(t181Repo))
   .replace('<sha>', shaMerge181);
 const remergeOut181 = runShellGit181(remergeCmd181);
