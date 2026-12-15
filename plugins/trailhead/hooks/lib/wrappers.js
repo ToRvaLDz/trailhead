@@ -41,6 +41,33 @@ const WRAPPER_FLAGS = {
 const COMMAND_WRAPPERS = new Set(['env', 'sudo', 'doas', 'nice', 'ionice', 'timeout', 'stdbuf', 'exec', 'command', 'builtin', 'nohup']);
 const INSTALL_WRAPPERS = new Set(Object.keys(WRAPPER_FLAGS).filter((w) => w !== 'builtin'));
 
+// #435: launchers run a command they are handed (`find -exec`, `xargs`, `watch`, `parallel`,
+// `sem`, `flock`) but are not wrappers: the guards that peel wrappers must not start peeling
+// them, and the install guard derives its own list from WRAPPER_FLAGS. So they live in their
+// own named set, and WRAPPER_FLAGS / COMMAND_WRAPPERS / INSTALL_WRAPPERS stay as they are.
+const LAUNCHERS = new Set(['find', 'xargs', 'watch', 'parallel', 'sem', 'flock']);
+
+// For the launchers that take their command as one STRING word (`watch 'cmd args'`,
+// `parallel 'cmd {}' ::: x`, `sem 'cmd'`), the flags that take a value, so the first operand
+// (the string) is found past them. `flock` takes the string as the value of `-c` instead (see
+// FLOCK_COMMAND_FLAG_RE); its options -w / -E take a value too.
+const LAUNCHER_STRING_FLAGS = {
+  watch: new Set(['-n', '--interval', '-q', '--equexit']),
+  parallel: new Set([
+    '-j', '--jobs', '-P', '-n', '--max-args', '-N', '-L', '-l', '--max-lines', '-S', '--sshlogin', '-a', '--arg-file',
+    '-I', '--delay', '--timeout', '--colsep', '-C', '--retries', '--results', '--joblog', '--load', '--tag-string',
+    '--sshloginfile', '--slf', '--workdir', '--wd', '--tmpdir', '--header', '-d', '--delimiter', '--max-replace-args',
+  ]),
+  sem: new Set(['-j', '--jobs', '--id', '--timeout', '--semaphorename']),
+  flock: new Set(['-w', '--timeout', '--wait', '-E', '--conflict-exit-code']),
+};
+// `-c` on `flock`: the options before it in a cluster take no value (`-nc`).
+const FLOCK_COMMAND_FLAG_RE = /^-[nsxuoF]*c(.*)$/s;
+
+function isLauncher(name) {
+  return LAUNCHERS.has(name);
+}
+
 // Is `name` (already unquoted, no path) a wrapper in the table?
 function isWrapper(name) {
   return Object.prototype.hasOwnProperty.call(WRAPPER_FLAGS, name);
@@ -128,5 +155,5 @@ function skipWrapperFlags(toks, k, opts = {}) {
 }
 
 module.exports = {
-  WRAPPER_FLAGS, COMMAND_WRAPPERS, INSTALL_WRAPPERS, isWrapper, flagValue, flagWidth, isSplitFlag, isLookupFlag, skipWrapperFlags,
+  WRAPPER_FLAGS, COMMAND_WRAPPERS, INSTALL_WRAPPERS, LAUNCHERS, LAUNCHER_STRING_FLAGS, FLOCK_COMMAND_FLAG_RE, isLauncher, isWrapper, flagValue, flagWidth, isSplitFlag, isLookupFlag, skipWrapperFlags,
 };

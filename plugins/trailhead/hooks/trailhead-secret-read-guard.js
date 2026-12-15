@@ -135,6 +135,11 @@
 // block `git log --author=a@.env.local`.
 // An `env -S` payload is re-tokenized through the shared skipWrapperFlags and scanned as a statement
 // of its own (envSplitStatement).
+// A shell behind a launcher (`find -exec sh -c`, `xargs`, `watch -x`, `parallel`, `sem`, `flock`;
+// LAUNCHERS in lib/wrappers.js) is gated like one behind a wrapper (wrappedNestedShell), and the
+// multi-word command string a launcher runs itself (`watch 'cat .env'`, `parallel 'cmd' ::: x`,
+// `flock -c 'cmd'`) is blocked as unmodelled next to a secret-looking piece; later quoted words
+// (`parallel echo 'see .env' ::: x`) are data and pass.
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -162,7 +167,7 @@ const {
   SEARCH_VERB_CONFIG,
   scanArgsSkippingPattern,
 } = require('./lib/shell-scan.js');
-const { skipWrapperFlags } = require('./lib/wrappers.js');
+const { skipWrapperFlags, flagValue, LAUNCHERS, LAUNCHER_STRING_FLAGS, FLOCK_COMMAND_FLAG_RE } = require('./lib/wrappers.js');
 const nodePath = require('path');
 
 // --- path helpers ------------------------------------------------------------
@@ -915,12 +920,48 @@ function wrappedNestedShell(tokens) {
   const first = skipEnvPrefix(tokens);
   if (first >= tokens.length) return null;
   const word = unquoteWord(tokens[first]);
-  if (!lib.isWrapperWord(word) && !EXTRA_WRAPPER_WORDS.has(word)) return null;
+  // #435: a launcher (find, xargs, watch, parallel, sem, flock) hands its operands to a command too.
+  if (!lib.isWrapperWord(word) && !EXTRA_WRAPPER_WORDS.has(word) && !LAUNCHERS.has(basename(word))) return null;
   const nested = tokens.slice(first + 1).some((t) => {
     const w = basename(unquoteWord(t));
     return w === 'eval' || SHELL_DASH_C_VERBS.has(w);
   });
   return nested ? tokens.join(' ') : null;
+}
+
+// #435: the unmodelled-hit shape for the command STRING a launcher runs (`watch 'cat .env'`).
+const LAUNCHER_STRING_UNMODELLED = (sample) => ({
+  id: 'launcher-command-string',
+  label: 'a command string run by a launcher (watch, parallel, sem, flock -c)',
+  hint: 'run the command directly, without the launcher, or pass it as separate words',
+  sample,
+});
+
+// #435: the command string a `watch` / `parallel` / `sem` / `flock -c` statement runs itself, or
+// null. For watch / parallel / sem it is the first operand past the options when it holds more
+// than one word (`parallel echo 'see .env' ::: x` runs `echo`: later words are data); for flock
+// only the value of `-c` / `--command`.
+function launcherCommandString(tokens) {
+  const first = skipEnvPrefix(tokens);
+  if (first >= tokens.length) return null;
+  const name = basename(unquoteWord(tokens[first]));
+  if (!Object.prototype.hasOwnProperty.call(LAUNCHER_STRING_FLAGS, name)) return null;
+  const valueFlags = LAUNCHER_STRING_FLAGS[name];
+  for (let j = first + 1; j < tokens.length; j++) {
+    const t = unquoteWord(tokens[j]);
+    if (name === 'flock') {
+      if (t === '--command') return j + 1 < tokens.length ? unquoteWord(tokens[j + 1]) : null;
+      if (t.startsWith('--command=')) return t.slice('--command='.length);
+      const m = !t.startsWith('--') ? FLOCK_COMMAND_FLAG_RE.exec(t) : null;
+      if (m) return m[1] || (j + 1 < tokens.length ? unquoteWord(tokens[j + 1]) : null);
+      if (t.startsWith('-') && t !== '-' && flagValue(t, valueFlags).next) j++;
+      continue;
+    }
+    if (t === '--') { j++; return j < tokens.length && /\s/.test(unquoteWord(tokens[j])) ? unquoteWord(tokens[j]) : null; }
+    if (t.startsWith('-') && t !== '-') { if (flagValue(t, valueFlags).next) j++; continue; }
+    return /\s/.test(t) ? t : null;
+  }
+  return null;
 }
 
 // Scan a single top-level statement for a secret path. Recurses into a
@@ -980,7 +1021,11 @@ function scanStatementForSecretPath(stmt, ctx) {
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
   const piece = wrapped && crudeSecretPiece(wrapped);
-  return piece ? { path: piece, unmodelled: WRAPPED_SHELL_UNMODELLED(wrapped) } : null;
+  if (piece) return { path: piece, unmodelled: WRAPPED_SHELL_UNMODELLED(wrapped) };
+  // #435: the command string of a launcher, next to a secret-looking piece.
+  const str = launcherCommandString(tokens);
+  const strPiece = str && crudeSecretPiece(str);
+  return strPiece ? { path: strPiece, unmodelled: LAUNCHER_STRING_UNMODELLED(tokens.join(' ')) } : null;
 }
 
 // #214: substitution bodies are scanned off an explicit work-list (no

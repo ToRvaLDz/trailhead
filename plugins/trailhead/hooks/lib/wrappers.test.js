@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Tests for wrappers.js. Run: node wrappers.test.js
 const assert = require('assert');
-const { WRAPPER_FLAGS, COMMAND_WRAPPERS, INSTALL_WRAPPERS, isWrapper, flagValue, flagWidth, isSplitFlag, isLookupFlag, skipWrapperFlags } = require('./wrappers.js');
+const { WRAPPER_FLAGS, COMMAND_WRAPPERS, INSTALL_WRAPPERS, LAUNCHERS, LAUNCHER_STRING_FLAGS, FLOCK_COMMAND_FLAG_RE, isLauncher, isWrapper, flagValue, flagWidth, isSplitFlag, isLookupFlag, skipWrapperFlags } = require('./wrappers.js');
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -67,5 +67,19 @@ eq('env -u S is a value, not a split', skip(['env', '-u', 'S', 'gh']), ['gh']);
 eq('the prefix before the wrapper is kept', skipWrapperFlags(['A=1', 'env', '-S', "'gh x'"], 1, o).toks.slice(0, 1), ['A=1']);
 eq('command -v is a lookup when asked', skipWrapperFlags(['command', '-v', 'gh'], 0, { ...o, lookup: true }).next, 3);
 eq('command -v is not special by default', skip(['command', '-v', 'gh']), ['gh']);
+
+// #435: launchers are a set of their own: adding them to the wrapper table would change what the
+// install guard (INSTALL_WRAPPERS) and the peel set (COMMAND_WRAPPERS) peel.
+for (const l of ['find', 'xargs', 'watch', 'parallel', 'sem', 'flock']) ok(`${l} is a launcher`, LAUNCHERS.has(l) && isLauncher(l));
+ok('a wrapper that is not a launcher', !isLauncher('sudo') && !isLauncher('gh'));
+for (const l of ['find', 'watch', 'parallel', 'sem', 'flock']) {
+  ok(`${l} is not in the wrapper table`, !isWrapper(l) && !(l in WRAPPER_FLAGS));
+  ok(`${l} is not in the install or peel sets`, !INSTALL_WRAPPERS.has(l) && !COMMAND_WRAPPERS.has(l));
+}
+eq('INSTALL_WRAPPERS is unchanged', [...INSTALL_WRAPPERS].sort(), ['doas', 'env', 'exec', 'ionice', 'nice', 'nohup', 'command', 'setsid', 'stdbuf', 'sudo', 'time', 'timeout', 'xargs'].sort());
+eq('COMMAND_WRAPPERS is unchanged', [...COMMAND_WRAPPERS].sort(), ['env', 'sudo', 'doas', 'nice', 'ionice', 'timeout', 'stdbuf', 'exec', 'command', 'builtin', 'nohup'].sort());
+ok('watch -n takes a value, glued or not', flagValue('-n', LAUNCHER_STRING_FLAGS.watch).next === true && flagValue('-n2', LAUNCHER_STRING_FLAGS.watch).attached === '2');
+ok('parallel -j2 carries its value', flagValue('-j2', LAUNCHER_STRING_FLAGS.parallel).attached === '2');
+ok('flock -c is read as a command flag, also in a cluster', FLOCK_COMMAND_FLAG_RE.test('-c') && FLOCK_COMMAND_FLAG_RE.test('-nc') && !FLOCK_COMMAND_FLAG_RE.test('-w'));
 
 console.log(`wrappers: ${passed} assertions passed`);

