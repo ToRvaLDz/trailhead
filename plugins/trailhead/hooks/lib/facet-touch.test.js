@@ -8,7 +8,7 @@
 //   2. check with --before / --comment-file (the dispositions a change proves).
 //   3. restamp against the same fake tracker (refusals, concurrent edit, the write).
 const assert = require('assert');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -30,9 +30,13 @@ const GIT_FLAGS = [
 ];
 const tmpDirs = [];
 let clock = 0;
+// Set only while a signed fixture is built: mkrepo() then configures SSH signing and the
+// commands put `-c commit.gpgsign=true` after GIT_FLAGS so it overrides the `false` there.
+let signing = null;
+const signFlags = () => (signing ? ['-c', 'commit.gpgsign=true'] : []);
 
 function git(dir, args) {
-  return execFileSync('git', ['-C', dir, ...GIT_FLAGS, ...args], { encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', ['-C', dir, ...GIT_FLAGS, ...signFlags(), ...args], { encoding: 'utf8', env: GIT_ENV, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function commit(dir, files, subject, refs) {
@@ -45,7 +49,7 @@ function commit(dir, files, subject, refs) {
   clock += 60;
   const date = new Date(Date.UTC(2021, 0, 1) + clock * 1000).toISOString();
   const msg = refs ? `${subject}\n\nRefs: #${refs}` : subject;
-  execFileSync('git', ['-C', dir, ...GIT_FLAGS, 'commit', '-q', '--allow-empty', '-m', msg], {
+  execFileSync('git', ['-C', dir, ...GIT_FLAGS, ...signFlags(), 'commit', '-q', '--allow-empty', '-m', msg], {
     env: { ...GIT_ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   return git(dir, ['rev-parse', 'HEAD']).trim();
@@ -55,6 +59,12 @@ function mkrepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-facet-touch-test-'));
   tmpDirs.push(dir);
   git(dir, ['init', '-q', '-b', 'main']);
+  if (signing) {
+    for (const [k, v] of [
+      ['gpg.format', 'ssh'], ['user.signingkey', signing.key],
+      ['gpg.ssh.allowedSignersFile', signing.allowed], ['log.showSignature', 'true'],
+    ]) git(dir, ['config', '--local', k, v]);
+  }
   const s = {};
   s.dir = dir;
   s.c0 = commit(dir, { 'src/a.js': 'a0\n', 'src/b.js': 'b0\n', 'src/old.js': 'old\n', 'src/gone.js': 'gone\n', 'src/keep.js': 'keep\n' }, 'base');
@@ -378,6 +388,40 @@ const sel = (extra) => ['select', '--repo', S.dir, '--issue', '5', '--gh-repo', 
   eq('select: a failed read is exit 2', run(sel(['--file', 'src/a.js']), t).code, 2);
   const tc = makeTracker(bodyOf(facet('Dup', S.c4, ['src/a.js']), facet('Dup', S.c4, ['src/b.js'])));
   eq('select: duplicate facet names fail closed', run(sel(['--file', 'src/a.js']), tc).code, 2);
+}
+
+// --- log.showSignature=true: signature checks must not leak into parsed output ---
+// Same history as S, but SSH-signed in a repo whose local config turns the setting on. The
+// key is generated here, so nothing of the developer's own git config or keys is used.
+function makeSigning() {
+  const kd = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-facet-touch-key-'));
+  tmpDirs.push(kd);
+  const key = path.join(kd, 'id');
+  const gen = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'facet-test', '-f', key], { stdio: 'ignore' });
+  if (gen.error || gen.status !== 0) return null;
+  const allowed = path.join(kd, 'allowed_signers');
+  fs.writeFileSync(allowed, `facet@example.com ${fs.readFileSync(key + '.pub', 'utf8').trim()}\n`);
+  return { key, allowed };
+}
+const signingKit = makeSigning();
+if (!signingKit) {
+  console.log('SKIP facet-touch: log.showSignature cases (ssh-keygen is missing or failed)');
+} else {
+  signing = signingKit;
+  const G = mkrepo();
+  signing = null;
+  // The setting must really change plain `git log` / `git show` output, or this proves nothing.
+  ok('signed fixture: plain git log prints a signature line', /signature/i.test(git(G.dir, ['log', '--format=%H', '-n', '1'])));
+  ok('signed fixture: plain git show prints a signature line', /signature/i.test(git(G.dir, ['show', '--format=', '--name-only', G.c3])));
+  ok('unsigned fixture: plain git log prints none', !/signature/i.test(git(S.dir, ['log', '--format=%H', '-n', '1'])));
+  const body = bodyOf(facet('Alpha', G.c0, ['src/a.js']), facet('Renamed', G.c0, ['src/old.js']), facet('Beta', G.c0, ['src/b.js']));
+  const onRun = run(base(G), makeTracker(body));
+  const offRun = run(base(S), makeTracker(body.split(G.c0).join(S.c0)));
+  eq('signed check: exit 0', onRun.code, 0);
+  eq('signed check: commits are the bare shas of the Refs set', onRun.json.commits, [G.c1, G.c3]);
+  eq('signed check: same touched set as with the setting off', onRun.json.touched, offRun.json.touched);
+  eq('signed check: same flagged facets as with the setting off', names(onRun.json.flagged), names(offRun.json.flagged));
+  eq('signed check: flagged are Alpha and Renamed', names(onRun.json.flagged), ['Alpha', 'Renamed']);
 }
 
 for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });

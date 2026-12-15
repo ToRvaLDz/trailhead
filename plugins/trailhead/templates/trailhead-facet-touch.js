@@ -56,7 +56,8 @@ function resolveCommit(repo, rev) {
 
 // The ticket's commits: exactly the Ticket diff command (anchored Refs trailer line).
 function commitsOf(repo, ticket) {
-  const out = git(repo, ['log', '--reverse', '--basic-regexp', `--grep=^Refs: #${ticket}$`, '--format=%H', 'HEAD']);
+  // --no-show-signature (here and in touchedOf): log.showSignature=true would print signature checks on stdout, parsed as data.
+  const out = git(repo, ['log', '--no-show-signature', '--reverse', '--basic-regexp', `--grep=^Refs: #${ticket}$`, '--format=%H', 'HEAD']);
   return out.split('\n').filter(Boolean);
 }
 
@@ -65,7 +66,7 @@ function commitsOf(repo, ticket) {
 function touchedOf(repo, shas) {
   const all = new Set();
   for (const sha of shas) {
-    const out = git(repo, ['show', '--remerge-diff', '--format=', '--name-only', '-z', '--no-renames', sha]);
+    const out = git(repo, ['show', '--no-show-signature', '--remerge-diff', '--format=', '--name-only', '-z', '--no-renames', sha]);
     for (const p of out.split('\0')) if (p) all.add(p);
   }
   return [...all].sort();

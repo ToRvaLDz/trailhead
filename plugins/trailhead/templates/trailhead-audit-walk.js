@@ -213,7 +213,8 @@ function chainBetween(ctx, from, to) {
 function buildTrailerIndex(repo) {
   const head = git(repo, ['rev-parse', 'HEAD']).trim();
   const shallow = git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true';
-  const out = git(repo, ['log', '--format=%H%x00%(trailers:key=Refs,valueonly,separator=%x2C)%x1e', 'HEAD']);
+  // --no-show-signature: with log.showSignature=true git prints the signature check on stdout; never parse it as data.
+  const out = git(repo, ['log', '--no-show-signature', '--format=%H%x00%(trailers:key=Refs,valueonly,separator=%x2C)%x1e', 'HEAD']);
   const byTicket = {};
   const refsBySha = {};
   for (const record of out.split('\x1e')) {
@@ -483,12 +484,12 @@ function mergeProducers(ctx, p, c, entryPaths, hunk) {
     const range = `${p}..${c}`;
     const merges = git(ctx.repo, ['rev-list', '--merges', range]).split('\n').filter(Boolean);
     if (merges.some((m) => m !== c)) return [c];
-    const renamed = parseNameStatusZ(git(ctx.repo, ['log', '-M', '--name-status', '-z', '--format=', range]))
+    const renamed = parseNameStatusZ(git(ctx.repo, ['log', '--no-show-signature', '-M', '--name-status', '-z', '--format=', range]))
       .some((e) => e.status === 'R' && (entryPaths.includes(e.oldPath) || entryPaths.includes(e.newPath)));
     if (renamed) return [c];
     const newPath = entryPaths[entryPaths.length - 1];
     const out = git(ctx.repo, [
-      'log', '--no-patch', '--format=%H', `-L${hunk.newStart},${hunk.newStart + hunk.newLen - 1}:${newPath}`, range,
+      'log', '--no-show-signature', '--no-patch', '--format=%H', `-L${hunk.newStart},${hunk.newStart + hunk.newLen - 1}:${newPath}`, range,
     ]);
     const listed = out.split('\n').filter((line) => /^[0-9a-f]{40,64}$/.test(line));
     return listed.length ? listed : [c];

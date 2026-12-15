@@ -8,7 +8,7 @@
 //   3. attribute() (the forward walk) against the same kind of repos.
 //   4. End-to-end: execFileSync the script (index -> fastpath -> attribute).
 const assert = require('assert');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -34,9 +34,13 @@ const GIT_FLAGS = [
 ];
 const tmpDirs = [];
 let clock = 0;
+// Set only while a signed fixture is built: mkrepo() then configures SSH signing and
+// git() puts `-c commit.gpgsign=true` after GIT_FLAGS so it overrides the `false` there.
+let signing = null;
 
 function git(dir, args, env) {
-  return execFileSync('git', ['-C', dir, ...GIT_FLAGS, ...args], {
+  const extra = signing ? ['-c', 'commit.gpgsign=true'] : [];
+  return execFileSync('git', ['-C', dir, ...GIT_FLAGS, ...extra, ...args], {
     encoding: 'utf8', env: { ...GIT_ENV, ...(env || {}) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -45,6 +49,12 @@ function mkrepo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-audit-walk-test-'));
   tmpDirs.push(dir);
   git(dir, ['init', '-q', '-b', 'main']);
+  if (signing) {
+    for (const [k, v] of [
+      ['gpg.format', 'ssh'], ['user.signingkey', signing.key],
+      ['gpg.ssh.allowedSignersFile', signing.allowed], ['log.showSignature', 'true'],
+    ]) git(dir, ['config', '--local', k, v]);
+  }
   return dir;
 }
 
@@ -904,6 +914,63 @@ function cli(args) {
   eq('cites: doc and test files are excluded-cite (seven entries also read too-many-cites)', byName(r, 'Excluded').problems,
     ['too-many-cites', ...['README.md', 'docs/x.md', 'src/a.test.js', 'src/b.spec.ts', 'test/t.js', 'pkg/__tests__/z.js', 'CHANGELOG.md'].map((p) => `excluded-cite:${p}`)]);
   eq('cites: an unstamped facet keeps the path-only excluded check', [byName(r, 'Unstamped').status, byName(r, 'Unstamped').problems], ['unstamped', ['excluded-cite:README.md']]);
+}
+
+// --- log.showSignature=true: signature checks must not leak into parsed output ---
+// Signed (SSH) commits in a repo whose local config turns log.showSignature on. The key
+// is generated here, so nothing of the developer's own git config or keys is used.
+function makeSigning() {
+  const kd = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-audit-walk-key-'));
+  tmpDirs.push(kd);
+  const key = path.join(kd, 'id');
+  const gen = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'audit-test', '-f', key], { stdio: 'ignore' });
+  if (gen.error || gen.status !== 0) return null;
+  const allowed = path.join(kd, 'allowed_signers');
+  fs.writeFileSync(allowed, `audit@example.com ${fs.readFileSync(key + '.pub', 'utf8').trim()}\n`);
+  return { key, allowed };
+}
+const signingKit = makeSigning();
+if (!signingKit) {
+  console.log('SKIP audit-walk: log.showSignature cases (ssh-keygen is missing or failed)');
+} else {
+  // The setting must really change plain `git log` output, or the cases below prove nothing.
+  const noisy = (dir) => /signature/i.test(git(dir, ['log', '--format=%H', '-n', '1']));
+  const withSigning = (fn) => { signing = signingKit; try { return fn(); } finally { signing = null; } };
+
+  {
+    const { dir, f } = withSigning(() => {
+      const r = baseRepo();
+      r.sha = commit(r.dir, { 'f.txt': splice(r.f, 3, 1, 'T3') }, 'feat: ticket', { refs: [7] });
+      return r;
+    });
+    ok('signed fixture: plain git log prints a signature line', noisy(dir));
+    const idx = buildTrailerIndex(dir);
+    eq('signed buildTrailerIndex: byTicket[7] is the bare commit sha', idx.byTicket[7], [head(dir)]);
+    eq('signed buildTrailerIndex: refsBySha keyed by the bare sha', idx.refsBySha, { [head(dir)]: [7] });
+  }
+
+  // A rename on the side of a merge falls back to the merge commit (mergeProducers rename lookup).
+  const renameOnSide = (signed) => {
+    const build = () => {
+      const sc = mergeScenario((dir, t) => {
+        commit(dir, { 'f.txt': splice(t, 4, 1, 'S4') }, 'feat: side edit', { refs: [2] });
+        git(dir, ['mv', 'f.txt', 'h.txt']);
+        finishCommit(dir, ['commit', '-q'], 'refactor: side rename', { refs: [3] });
+      });
+      commit(sc.dir, { 'other.txt': 'main moves\n' }, 'chore: main moves');
+      sc.m = mergeBranch(sc.dir, 'side', {}, 'merge: side');
+      return sc;
+    };
+    const sc = signed ? withSigning(build) : build();
+    const c = att(sc.dir, 1, ['h.txt:4-4']).claims[0];
+    return { sc, result: [c.attributed, c.producers.map((p) => ({ sha: p.sha === sc.m ? 'MERGE' : p.sha, refs: p.refs }))] };
+  };
+  const off = renameOnSide(false);
+  const on = renameOnSide(true);
+  ok('signed merge fixture: plain git log prints a signature line', noisy(on.sc.dir));
+  ok('unsigned merge fixture: plain git log prints none', !noisy(off.sc.dir));
+  eq('signed rename on side: conservative merge commit', on.result, [false, [{ sha: 'MERGE', refs: [] }]]);
+  eq('signed rename on side: same result as with the setting off', on.result, off.result);
 }
 
 cleanup();
