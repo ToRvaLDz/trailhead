@@ -157,6 +157,15 @@ const handBack = lineWith(auto, 'release every claim lock the run still holds', 
 ok('auto: hand-back releases and the calls skip the env -u wrapper', points(handBack, 'Autonomous runs') && /never use the `env -u` wrapper/.test(handBack));
 ok('auto: run end names the holders and an unlocked run', points(lineWith(auto, 'Before the summary, `check` each skipped ticket', 'auto'), 'Autonomous runs'));
 
+// --- the follow-up rules --------------------------------------------------------
+ok('teamwork step 1: a named ticket of the user\'s own account also waits on the lock', /work it once the lock answers `acquired` or `mine`/.test(step1) && !/just work it/.test(step1));
+ok('resolve: a session that went on without a lock is not stopped by its own check, pause included', /not a change of hands, so go on/.test(resolveSec) && /same exception applies to the check before a pause/.test(resolveSec));
+ok('autonomous: a skip writes nothing, and a takeover outcome is skip, re-read or go on', /a skip writes nothing \(no comment, no label, no unassign\)/.test(autonomous) && /`held` means skip and name the new holder/.test(autonomous) && /without any question/.test(autonomous));
+const resumeQuestion = lineWith(auto, 'whether to resume that run with its recorded choices', 'auto');
+ok('auto: the resume-or-fresh question says fresh leaves crashed tickets skipped', /starting fresh leaves the crashed run's claimed tickets skipped, not resumed/.test(resumeQuestion));
+const quickBullet = line(work, '- **Same isolation setup as `work`.**', 'work');
+ok('work quick isolation bullet: lock before the assignee, stop on held', points(quickBullet, 'Claiming') && /claim lock before the assignee/.test(quickBullet));
+
 for (const [name, text] of [['claim-lock.md', shared], ['teamwork.md', teamwork], ['SKILL.md', work], ['ticket-engines.md', engines], ['auto.md', auto], ['substrate.md', substrate], ['substrate-commands.md', commands]]) {
   ok(`${name}: no em-dash`, !text.includes(EM));
 }
