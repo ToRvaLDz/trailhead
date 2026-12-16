@@ -128,58 +128,90 @@ function pointsAt(body, decision, repo) {
   return false;
 }
 
-const labelNames = (issue) => (Array.isArray(issue.labels) ? issue.labels : []).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean);
+// Issues are normalised once, at the listing boundary (see listIssues): { number, url,
+// state: 'OPEN' | 'CLOSED', stateReason, labels: [names], body }.
+const needsYouMark = (issue) => issue.labels.includes(NEEDS_YOU_LABEL);
 
 // A successor counts while it is open, or closed as completed: closed as duplicate or
 // not_planned is dropped. The labels are checked too, since a superseded ticket can
 // still read `completed`.
 function isValidSuccessor(issue) {
-  if (labelNames(issue).some((l) => DROPPED_LABELS.includes(l))) return false;
-  if (String(issue.state).toLowerCase() === 'open') return true;
-  const reason = issue.state_reason;
-  return reason === null || reason === undefined || reason === 'completed';
+  if (issue.labels.some((l) => DROPPED_LABELS.includes(l))) return false;
+  if (issue.state === 'OPEN') return true;
+  return issue.stateReason === null || issue.stateReason === 'COMPLETED';
 }
 
-function toSuccessor(issue, repo) {
-  const open = String(issue.state).toLowerCase() === 'open';
-  return {
-    number: issue.number,
-    url: issue.html_url || `https://github.com/${repo}/issues/${issue.number}`,
-    state: open ? 'open' : 'closed',
-    resolved: !open,
-    needsYou: labelNames(issue).includes(NEEDS_YOU_LABEL),
-  };
+function toSuccessor(issue) {
+  const open = issue.state === 'OPEN';
+  return { number: issue.number, url: issue.url, state: open ? 'open' : 'closed', resolved: !open, needsYou: needsYouMark(issue) };
 }
 
 // The valid successors of `decision`, lowest number first, leaving out the numbers in
 // `except` (a ticket being dropped).
 function successorsOf(issues, decision, repo, except = []) {
   return issues
-    .filter((i) => !i.pull_request && !except.includes(i.number) && pointsAt(i.body, decision, repo) && isValidSuccessor(i))
-    .map((i) => toSuccessor(i, repo))
+    .filter((i) => !except.includes(i.number) && pointsAt(i.body, decision, repo) && isValidSuccessor(i))
+    .map(toSuccessor)
     .sort(byNumber);
 }
 
 // --- listing ------------------------------------------------------------------
 
-// One JSON document per line, like the other templates' `--paginate --jq ... | tojson`;
-// only the fields the matching uses are selected.
-const LIST_JQ = '.[] | {number, html_url, state, state_reason, labels: [.labels[].name], pull_request: (.pull_request != null), body} | tojson';
+// The listing is GraphQL, never the REST issues endpoint: on GitHub the REST listing lags
+// a new issue, a body edit or a close by 1 to 12 s, and that window is exactly what the
+// re-check after the write and the second listing in release exist to close. GraphQL
+// `repository.issues` shows them at once. It excludes pull requests.
+const MAX_PAGES = 1000; // 1000 pages x 100 issues: far above any repo this runs on
+const QUERY = 'query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{number url state stateReason body labels(first:100){nodes{name}}}}}}';
+const STATES = ['OPEN', 'CLOSED'];
+const REASONS = ['COMPLETED', 'NOT_PLANNED', 'DUPLICATE', 'REOPENED'];
 
-// { issues:[...] } or { error }. No output at all is an empty repo; a non-zero exit or
-// any line that does not parse fails closed.
+// One node in the shape the rest of the file reads, or null when it is malformed.
+function normalizeNode(n) {
+  if (!n || typeof n !== 'object' || !Number.isInteger(n.number) || typeof n.url !== 'string') return null;
+  if (!STATES.includes(n.state)) return null;
+  if (n.stateReason !== null && n.stateReason !== undefined && !REASONS.includes(n.stateReason)) return null;
+  if (!n.labels || !Array.isArray(n.labels.nodes)) return null;
+  const names = n.labels.nodes.map((l) => l && l.name);
+  if (names.some((x) => typeof x !== 'string')) return null;
+  return { number: n.number, url: n.url, state: n.state, stateReason: n.stateReason || null, labels: names, body: typeof n.body === 'string' ? n.body : '' };
+}
+
+// One page: { nodes, hasNext, cursor } or { error }.
+function readPage(r) {
+  if (r.status !== 0) return { error: `gh api graphql issues listing failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
+  let j;
+  try { j = JSON.parse(r.stdout); } catch { return { error: 'issues listing returned unparseable JSON' }; }
+  if (!j || typeof j !== 'object') return { error: 'issues listing returned unexpected JSON' };
+  if (Array.isArray(j.errors) && j.errors.length) return { error: `graphql errors: ${firstLine(j.errors[0] && j.errors[0].message) || 'unknown'}` };
+  const issues = j.data && j.data.repository && j.data.repository.issues;
+  if (!issues || !Array.isArray(issues.nodes)) return { error: 'issues listing has no repository.issues.nodes' };
+  const info = issues.pageInfo;
+  if (!info || typeof info.hasNextPage !== 'boolean') return { error: 'issues listing has no pageInfo' };
+  const nodes = issues.nodes.map(normalizeNode);
+  if (nodes.some((n) => n === null)) return { error: 'issues listing returned a malformed issue' };
+  return { nodes, hasNext: info.hasNextPage, cursor: info.endCursor };
+}
+
+// { issues:[...] } or { error }: never a partial list.
 function listIssues(run, repo) {
-  const r = run(['api', '--paginate', `repos/${repo}/issues?state=all&sort=created&direction=asc&per_page=100`, '--jq', LIST_JQ]);
-  if (r.status !== 0) return { error: `gh api issues listing failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
+  const [owner, name] = repo.split('/');
   const issues = [];
-  for (const line of r.stdout.split('\n')) {
-    if (!line.trim()) continue;
-    let j;
-    try { j = JSON.parse(line); } catch { return { error: 'issues listing returned unparseable JSON' }; }
-    if (!j || typeof j !== 'object' || !Number.isInteger(j.number)) return { error: 'issues listing returned unexpected JSON' };
-    issues.push(j);
+  const seen = new Set();
+  let after = null;
+  for (let page = 1; ; page++) {
+    if (page > MAX_PAGES) return { error: `incomplete read: more than ${MAX_PAGES} pages of issues` };
+    const args = ['api', 'graphql', '-f', `query=${QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`];
+    if (after !== null) args.push('-f', `after=${after}`);
+    const p = readPage(run(args));
+    if (p.error) return { error: p.error };
+    issues.push(...p.nodes);
+    if (!p.hasNext) return { issues };
+    if (typeof p.cursor !== 'string' || !p.cursor) return { error: 'issues listing has hasNextPage without an endCursor' };
+    if (seen.has(p.cursor)) return { error: 'issues listing repeated an endCursor' };
+    seen.add(p.cursor);
+    after = p.cursor;
   }
-  return { issues };
 }
 
 // --- flagging -----------------------------------------------------------------

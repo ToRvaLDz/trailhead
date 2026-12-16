@@ -19,10 +19,11 @@ let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 
 const REPO = 'o/r';
+const url0 = (n) => `https://github.com/${REPO}/issues/${n}`;
 
 // --- fake tracker ------------------------------------------------------------
-// issues: REST issue objects as the real listing returns them (state, state_reason,
-// labels as objects, html_url, body, pull_request on a PR). failOn names a step.
+// issues: plain fixtures (state, state_reason, labels as objects, html_url, body) that
+// gqlNode turns into GraphQL nodes. failOn names a step.
 const issue = (number, body, extra = {}) => ({
   number,
   html_url: `https://github.com/${REPO}/issues/${number}`,
@@ -42,12 +43,17 @@ const http = (code, message) => res(JSON.stringify({ message, documentation_url:
 const refJson = (ref, sha) => JSON.stringify({ ref, node_id: 'REF_x', url: `https://api.github.com/repos/${REPO}/git/${ref}`, object: { sha, type: 'commit', url: `https://api.github.com/repos/${REPO}/git/commits/${sha}` } });
 const commitJson = (sha, message, date = '2026-12-15T18:37:21Z') => JSON.stringify({ sha, node_id: 'C_x', author: { name: 'Jane Doe', email: 'jane@example.com', date }, committer: { name: 'Jane Doe', email: 'jane@example.com', date }, tree: { sha: TREE }, message, parents: [], verification: { verified: false, reason: 'unsigned' } });
 
+// GraphQL repository.issues: the shape the listing reads. The REST-like issue() fixtures
+// above are translated here, so the tests keep one way of writing a ticket.
+const gqlNode = (i) => ({ number: i.number, url: i.html_url, state: String(i.state).toUpperCase(), stateReason: i.state_reason ? String(i.state_reason).toUpperCase() : null, body: i.body, labels: { nodes: i.labels.map((l) => ({ name: l.name })) } });
+const gqlPage = (nodes, endCursor) => ({ data: { repository: { issues: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } } } } });
+
 // A fake tracker for the issue listing and the git refs of one repo. override[kind] is
 // (n, args) => response | undefined: n counts the calls of that kind, undefined falls
 // through to the normal behaviour. onDelete runs when a DELETE arrives (before the ref
 // goes), afterDelete once it is gone: both play another session acting in between.
 function makeTracker(init = {}) {
-  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], opts: [], refs: {}, commits: {}, override: init.override || {}, counts: {}, onDelete: null, afterDelete: null, tickets: {}, beforeView: null, ensured: 0 };
+  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], opts: [], refs: {}, commits: {}, override: init.override || {}, counts: {}, onDelete: null, afterDelete: null, tickets: {}, beforeView: null, ensured: 0, pageSize: init.pageSize || 2 };
   t.ticket = (n) => {
     if (!t.tickets[n]) {
       const i = t.issues.find((x) => x.number === n) || { state: 'open', labels: [] };
@@ -61,11 +67,12 @@ function makeTracker(init = {}) {
     return sha;
   };
   const kindOf = (args) => {
+    if (args[0] === 'api' && args[1] === 'graphql') return 'list';
     if (args[0] === 'issue') return `issue-${args[1]}`;
     if (args[0] === 'label') return 'ensure';
     const url = args.find((a) => /^repos\//.test(a)) || '';
     const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET';
-    if (/\/issues\?/.test(url)) return 'list';
+    if (args[0] === 'api' && args[1] === 'graphql') return 'list';
     if (/\/commits\/HEAD$/.test(url)) return 'tree';
     if (method === 'POST' && /\/git\/commits$/.test(url)) return 'commit';
     if (method === 'POST' && /\/git\/refs$/.test(url)) return 'create';
@@ -75,13 +82,16 @@ function makeTracker(init = {}) {
     return 'unknown';
   };
   const handlers = {
-    list: () => {
+    list: (args) => {
       if (t.failOn === 'list') return res('', 1, 'gh: HTTP 502');
       if (t.badJson) return res('not json');
       if (t.rawList !== undefined) return res(t.rawList);
-      // what the --jq filter prints: one tojson document per issue, only the used fields
-      const lines = t.issues.map((i) => JSON.stringify({ number: i.number, html_url: i.html_url, state: i.state, state_reason: i.state_reason, labels: i.labels.map((l) => l.name), pull_request: !!i.pull_request, body: i.body }));
-      return res(lines.map((l) => `${l}\n`).join(''));
+      // what GraphQL repository.issues answers: pages of t.pageSize, cursor = start index
+      const afterArg = args.find((a) => a.startsWith('after='));
+      const from = afterArg ? Number(afterArg.slice(6)) : 0;
+      const slice = t.issues.slice(from, from + t.pageSize);
+      const more = from + t.pageSize < t.issues.length;
+      return res(JSON.stringify(gqlPage(slice.map(gqlNode), more ? String(from + t.pageSize) : null)));
     },
     tree: () => res(`${TREE}\n`),
     commit: (args) => res(`${t.addCommit(args.find((a) => a.startsWith('message=')).slice(8))}\n`),
@@ -215,7 +225,6 @@ const numbers = (r) => r.json.successors.map((s) => s.number);
 }
 {
   const t = makeTracker({ issues: [
-    issue(30, 'Revisits: #5', { pull_request: { url: 'x' } }),
     issue(31, 'Revisits: #50'),
     issue(32, 'Revisits: https://github.com/x/y/issues/5'),
     issue(33, `Revisits: [#5 title](https://github.com/${REPO}/issues/6)`),
@@ -223,7 +232,7 @@ const numbers = (r) => r.json.successors.map((s) => s.number);
     issue(35, 'Revisits: #5'),
   ] });
   const r = run(t, check());
-  ok('a pull request, other numbers, another repo, a link title and prose do not count', JSON.stringify(numbers(r)) === '[35]');
+  ok('other numbers, another repo, a link title and prose do not count', JSON.stringify(numbers(r)) === '[35]');
 }
 {
   const r = run(makeTracker({ issues: [issue(9, 'Revisits: #5', { labels: [{ name: 'trailhead:needs-you' }] })] }), check());
@@ -234,23 +243,87 @@ const numbers = (r) => r.json.successors.map((s) => s.number);
   ok('every issue of the listing is read', numbers(run(makeTracker({ issues: many }), check())).join() === '106');
 }
 {
-  const t = makeTracker({ issues: [issue(9, 'intro\nRevisits: #5\nquote \" and \\ and \u2028 line sep \u2029 end')] });
+  const t = makeTracker({ issues: [issue(9, 'intro\nRevisits: #5\nquote \" and \\ and   line sep   end')] });
   const r = run(t, check());
-  ok('a body with newlines, quotes and U+2028 survives the line format', r.code === 0 && r.json.status === 'single');
-  ok('the listing asks gh for one JSON document per line', /--paginate/.test(t.calls[0]) && /--jq/.test(t.calls[0]) && /tojson/.test(t.calls[0]) && !/--slurp/.test(t.calls[0]));
-  const tl = makeTracker({ issues: [issue(9, 'x\u2028Revisits: #5')] });
+  ok('a body with newlines, quotes and U+2028 survives', r.code === 0 && r.json.status === 'single');
+  const tl = makeTracker({ issues: [issue(9, 'x Revisits: #5')] });
   ok('U+2028 is not a line break: it does not start a Revisits line', run(tl, check()).json.status === 'none');
   const te = makeTracker();
-  te.rawList = '';
   const re = run(te, check());
-  ok('an empty repo (no output) is none, not an error', re.code === 0 && re.json.status === 'none');
-  const tt = makeTracker();
-  tt.rawList = `${JSON.stringify({ number: 9, state: 'open', body: 'Revisits: #5', labels: [] })}\n{"number":10,"sta`;
-  const rt = run(tt, check());
-  ok('a truncated last line is an error, never none', rt.code === 1 && rt.json.status === 'error');
-  const tn = makeTracker();
-  tn.rawList = '[1,2]\n';
-  ok('a line that is not an issue is an error', run(tn, check()).code === 1);
+  ok('an empty repo is none, not an error', re.code === 0 && re.json.status === 'none');
+}
+
+// --- listing: GraphQL, paged, fail closed -----------------------------------------
+{
+  const issues = [issue(1, 'x'), issue(2, 'x'), issue(3, 'x'), issue(4, 'x'), issue(5, 'x'), issue(6, 'Revisits: #5')];
+  const t = makeTracker({ issues, pageSize: 2 });
+  const r = run(t, check());
+  ok('a successor on the last page is found', r.code === 0 && r.json.status === 'single' && r.json.keep === 6);
+  ok('the listing walks the cursor, one call per page', t.counts.list === 3 && /after=2/.test(t.calls[1]) && /after=4/.test(t.calls[2]) && !/after=/.test(t.calls[0]));
+  ok('owner and name go as variables, not in the query', t.calls.every((c) => / -f owner=o -f name=r/.test(c)) && !/repository\(owner:"/.test(t.calls[0]));
+  ok('the query reads all states in creation order with the fields used', /issues\(first:100,after:\$after,orderBy:\{field:CREATED_AT,direction:ASC\}\)/.test(t.calls[0]) && /stateReason/.test(t.calls[0]) && /labels\(first:100\)/.test(t.calls[0]) && !/states:/.test(t.calls[0]));
+  ok('no call uses the REST issues listing', t.calls.every((c) => /^api graphql /.test(c) && !/issues\?/.test(c)));
+}
+for (const [reason, valid] of [['COMPLETED', true], [null, true], ['NOT_PLANNED', false], ['DUPLICATE', false]]) {
+  const node = { number: 9, url: url0(9), state: 'CLOSED', stateReason: reason, body: 'Revisits: #5', labels: { nodes: [] } };
+  const t = makeTracker();
+  t.rawList = JSON.stringify(gqlPage([node], null));
+  const r = run(t, check());
+  ok(`closed as ${reason} is ${valid ? 'valid' : 'dropped'}`, r.code === 0 && r.json.status === (valid ? 'single' : 'none'));
+}
+{
+  const node = { number: 9, url: url0(9), state: 'OPEN', stateReason: 'REOPENED', body: 'Revisits: #5', labels: { nodes: [] } };
+  const t = makeTracker();
+  t.rawList = JSON.stringify(gqlPage([node], null));
+  const r = run(t, check());
+  ok('an open reopened ticket is valid', r.json.status === 'single' && r.json.successors[0].state === 'open');
+  ok('the url comes from the node', r.json.successors[0].url === url0(9));
+}
+{
+  const good = { number: 9, url: url0(9), state: 'OPEN', stateReason: null, body: 'Revisits: #5', labels: { nodes: [] } };
+  const page = (issues, extra = {}) => JSON.stringify({ data: { repository: { issues } }, ...extra });
+  const info = (hasNextPage, endCursor) => ({ hasNextPage, endCursor });
+  const bad = {
+    'non-empty errors with data present': JSON.stringify({ ...gqlPage([good], null), errors: [{ message: 'rate limited' }] }),
+    'null repository': JSON.stringify({ data: { repository: null } }),
+    'null data': JSON.stringify({ data: null }),
+    'null issues': page(null),
+    'nodes missing': page({ pageInfo: info(false, null) }),
+    'pageInfo missing': page({ nodes: [good] }),
+    'a null node': page({ nodes: [good, null], pageInfo: info(false, null) }),
+    'a node without a number': page({ nodes: [{ ...good, number: 'x' }], pageInfo: info(false, null) }),
+    'an unknown state': page({ nodes: [{ ...good, state: 'MERGED' }], pageInfo: info(false, null) }),
+    'an unknown stateReason': page({ nodes: [{ ...good, stateReason: 'WEIRD' }], pageInfo: info(false, null) }),
+    'labels missing': page({ nodes: [{ ...good, labels: null }], pageInfo: info(false, null) }),
+    'hasNextPage without an endCursor': page({ nodes: [good], pageInfo: info(true, null) }),
+    'a truncated document': JSON.stringify(gqlPage([good], null)).slice(0, -9),
+    'not json': 'not json',
+    'a json array': '[1,2]',
+    'an empty answer': '',
+  };
+  for (const [name, raw] of Object.entries(bad)) {
+    const t = makeTracker();
+    t.rawList = raw;
+    const r = run(t, check());
+    ok(`fail closed on ${name}: error, exit 1, never none`, r.code === 1 && r.json.status === 'error');
+  }
+  const tf = makeTracker({ failOn: 'list' });
+  ok('fail closed on a non-zero exit', run(tf, check()).code === 1);
+  // a failure on a later page never gives the partial list
+  const tp = makeTracker({ issues: [issue(1, 'Revisits: #5'), issue(2, 'x'), issue(3, 'x')], pageSize: 2 });
+  tp.override.list = (n) => (n === 2 ? http(502, 'Bad Gateway') : undefined);
+  const rp = run(tp, check());
+  ok('a failed second page is an error, not the first page only', rp.code === 1 && rp.json.status === 'error');
+  // a repeating cursor
+  const tr = makeTracker();
+  tr.override.list = () => res(JSON.stringify(gqlPage([good], 'same')));
+  const rr = run(tr, check());
+  ok('an endCursor that repeats is an error, after two calls', rr.code === 1 && rr.json.status === 'error' && tr.counts.list === 2);
+  // the page cap
+  const tc = makeTracker();
+  tc.override.list = (n) => res(JSON.stringify(gqlPage([good], `c${n}`)));
+  const rc = run(tc, check());
+  ok('the page cap is an error, never a partial list', rc.code === 1 && rc.json.status === 'error' && /pages/.test(rc.json.reason) && tc.counts.list === 1000);
 }
 
 // --- check: errors -----------------------------------------------------------------
@@ -280,7 +353,7 @@ const writes = (t) => t.calls.filter((c) => /--method (POST|DELETE|PATCH)/.test(
   ok('the commit message has no host or path', !/\/|home|localhost/i.test(t.commits[r.json.lock].replace('revisit lock: decision 5', '')));
   ok('the lock commit has no parents', !t.calls.some((c) => /parents/.test(c)) && /-f tree=fb5a31a3/.test(t.calls.find((c) => /git\/commits /.test(c))));
   ok('every call is a gh api call, none pushes', t.calls.every((c) => c.startsWith('api ')) && !t.calls.some((c) => /push/.test(c)));
-  ok('lock calls carry the 30 s timeout, the listing none', t.opts.filter((o, i) => !/issues\?/.test(t.calls[i])).every((o) => o && o.timeout === 30000));
+  ok('lock calls carry the 30 s timeout, the listing none', t.opts.filter((o, i) => !/^api graphql/.test(t.calls[i])).every((o) => o && o.timeout === 30000));
   const r2 = run(makeTracker(), acquire(['--session', 'sess-A']), noEnv);
   ok('a nonce makes two locks differ', r2.json.lock !== r.json.lock);
 }
@@ -677,6 +750,14 @@ for (const argv of [[...check(), '--tracked-in', '30'], [...check(), '--flag', '
   ok(`usage error exit 2: ${argv.join(' ')}`, r.code === 2 && t.calls.length === 0 && r.errOut.length > 0);
 }
 
+{
+  // a malformed second listing is handled as a failed listing
+  const tl = lockedTracker();
+  tl.override.list = (n) => (n === 2 ? res(JSON.stringify({ data: { repository: null } })) : undefined);
+  const rl = run(tl, release('--lock', tl.lock));
+  ok('release treats a malformed second listing as failed: lock restored', rl.code === 1 && rl.json.status === 'error' && rl.json.restored === true && tl.refs[REF] === tl.lock);
+}
+
 // --- usage (acquire, release) ----------------------------------------------------
 for (const argv of [['acquire'], ['acquire', '--repo', REPO], ['acquire', '--decision', '5', '--repo', REPO, '--session', ' '], ['acquire', '--decision', '5', '--repo', REPO, '--flag'],
   ['release', '--decision', '5', '--repo', REPO], ['release', '--decision', '5', '--repo', REPO, '--dropped', '3', '--lock', 'a'.repeat(40)],
@@ -696,13 +777,12 @@ for (const argv of [[], ['bogus'], ['check'], ['check', '--repo', REPO], ['check
 }
 
 // --- end-to-end with a fake gh on PATH ---------------------------------------------
-const url0 = (n) => `https://github.com/${REPO}/issues/${n}`;
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revisit-lock-'));
   const binDir = path.join(tmp, 'bin');
   fs.mkdirSync(binDir);
   const listing = path.join(tmp, 'listing.json');
-  fs.writeFileSync(listing, `${JSON.stringify({ number: 9, html_url: url0(9), state: 'open', state_reason: null, labels: [], pull_request: false, body: 'Revisits: #5' })}\n`);
+  fs.writeFileSync(listing, JSON.stringify(gqlPage([gqlNode(issue(9, 'Revisits: #5'))], null)));
   fs.writeFileSync(path.join(binDir, 'gh'), `#!/bin/sh\ncat "${listing}"\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: binDir + path.delimiter + process.env.PATH };
   const res = spawnSync('node', [scriptPath, ...check()], { encoding: 'utf8', env });
