@@ -59,7 +59,7 @@ const ib = spawnSync(process.execPath, ['-e', probe], { encoding: 'utf8', env: {
 eq('issue-body gh spawn gets no repo-location vars', ib.stdout, 'dir=unset wt=unset idx=unset');
 
 // The other gh-spawning templates share the same one-line scrub.
-for (const f of ['unblock', 'uat-backfill', 'merge-ticket', 'needs-you', 'uat-followup', 'auto-queue', 'capture', 'revisit-lock']) {
+for (const f of ['unblock', 'uat-backfill', 'merge-ticket', 'needs-you', 'uat-followup', 'auto-queue', 'capture', 'revisit-lock', 'claim-lock']) {
   const src = fs.readFileSync(path.join(T, `trailhead-${f}.js`), 'utf8');
   eq(`${f} gh spawn is scrubbed`, /spawnSync\('gh', args, \{[^}]*env: gitEnv\(\)/.test(src), true);
 }
