@@ -304,4 +304,25 @@ ok('#437 a Co-Authored-By trailer behind flock is blocked',
 // Known gap, pinned: an abbreviated long option is not recognised, so it is allowed.
 ok('#437 abbreviated --mess is a documented gap, allowed', isAllow(runHook('git commit --mess "bad message"')));
 
+// --- #444: a message built from a shell variable is not the real text: fail open.
+const VAR_VERDICTS = [
+  ['allow', 'git commit -m "$MSG"'],
+  ['allow', 'git commit -m $MSG'],
+  ['allow', 'git commit -am "${TYPE}: x"'],
+  ['allow', 'git commit -m "$1"'],
+  ['allow', 'git commit -m "$@"'],
+  ['allow', 'git commit -m "\\\\$MSG"'],
+  ['allow', '(git commit -m $MSG)'],
+  ['allow', 'git commit -m "bad $X"'],      // accepted cost: the commit-msg git hook sees the expanded text
+  ['block', "git commit -m '$MSG bad'"],
+  ['block', 'git commit -m "\\$MSG bad"'],
+  ['block', 'git commit $FILES -m "bad"'],
+  ['block', 'git commit -m "bad $"'],
+  ['block', 'git commit -m "costs 5$ more"'],
+];
+for (const [want, cmd] of VAR_VERDICTS) {
+  const r = runHook(cmd);
+  ok(`#444 ${want}: ${JSON.stringify(cmd)}`, want === 'block' ? isBlock(r) : isAllow(r));
+}
+
 console.log(`✓ commit-guard: ${passed} assertions passed`);

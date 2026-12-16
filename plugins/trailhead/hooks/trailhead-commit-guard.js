@@ -110,6 +110,12 @@ function gitCommitStatements(cmd) {
 // quotes everything is literal, so the text is always the real message.
 const UNEXPANDABLE = /(?:^|[^\\])(?:\\\\)*(?:\$\(|`)/;
 
+// A shell variable (`$MSG`, `${T}`, `$1`, `$@`) in a message word is expanded by the shell, so the
+// text we read is not the real message (#444). Same escape rule as above, and a `$` followed by
+// anything else (`5$ more`, a trailing `$`) stays literal. Variables are never resolved here: a
+// bad message that contains one passes, and the commit-msg git hook sees the expanded text where installed.
+const VARIABLE = /(?:^|[^\\])(?:\\\\)*\$[A-Za-z_0-9{@*?$!#-]/;
+
 // `git commit` options that take a value, read like getopt (#437). A short cluster ends at
 // its first value letter (`-am x`, `-amx`); `-S` and `-u` take only an attached value, so
 // they end the cluster without consuming the next word. Long options take a separate value
@@ -176,9 +182,9 @@ function readableText(raw) {
   if (w[0] === "'") return wholeSpan(w, "'");
   if (w[0] === '"') {
     const inner = wholeSpan(w, '"');
-    return inner === null || UNEXPANDABLE.test(inner) ? null : inner;
+    return inner === null || UNEXPANDABLE.test(inner) || VARIABLE.test(inner) ? null : inner;
   }
-  if (/["'\\]/.test(w) || /^\d*[<>&]/.test(w) || UNEXPANDABLE.test(w)) return null; // quotes inside, escapes, a redirection
+  if (/["'\\]/.test(w) || /^\d*[<>&]/.test(w) || UNEXPANDABLE.test(w) || VARIABLE.test(w)) return null; // quotes inside, escapes, a redirection
   return w;
 }
 
