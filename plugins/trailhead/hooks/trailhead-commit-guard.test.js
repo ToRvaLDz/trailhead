@@ -191,4 +191,106 @@ ok('#378 command -v git commit is a lookup, allowed', isAllow(runHook('command -
 ok('#378 git status with -m text is allowed', isAllow(runHook('git status && echo git commit -m "bad subject"')));
 ok('#378 a wrapper not followed by git is allowed', isAllow(runHook('sudo ls && echo "git commit -m bad"')));
 
+// --- #437: options are read like getopt, the subject is the FIRST message, flock is peeled.
+const VERDICTS = [
+  // clusters and attached values
+  ['block', 'git commit -am "bad message"'],
+  ['block', 'git commit -qm "bad message"'],
+  ['block', 'git commit -amx'],
+  ['block', 'git commit -m"bad message"'],
+  ['block', 'git commit -mbad'],
+  ['allow', 'git commit -am "feat: a" -m "Refs: #7"'],
+  ['allow', 'git commit -qm "feat: a" -m "Refs: #7"'],
+  // the first message is the subject, never a later one
+  ['block', 'git commit -m bad -m "feat: x"'],
+  ['block', 'git commit -m bad'],
+  ['block', 'git commit -m "bad message" -m "feat: x"'],
+  ['allow', 'git commit -m "feat: ok" -m "not a subject"'],
+  // -m inside another option's value, -S / -u never consume the next word
+  ['allow', 'git commit --author "x -m bad" -m "feat: ok"'],
+  ['block', 'git commit --author "x -m bad" -m "bad message"'],
+  ['allow', 'git commit -Sm "bad message"'],
+  ['allow', 'git commit -um "bad message"'],
+  ['block', 'git commit -S -m "bad message"'],
+  ['block', 'git commit -S -a -m "bad message"'],
+  ['block', 'git commit --gpg-sign -m "bad message"'],
+  ['block', 'git commit -t tpl -m "bad message"'],
+  ['block', 'git commit --cleanup strip -m "bad message"'],
+  ['block', 'git commit --date "2020-01-01" -m "bad message"'],
+  ['block', 'git commit --message "bad message"'],
+  ['block', 'git commit --message=bad'],
+  // message from a file or another commit: nothing to judge
+  ['allow', 'git commit -F msg.txt'],
+  ['allow', 'git commit -F msg.txt -m "bad message"'],
+  ['allow', 'git commit -C HEAD -m "bad message"'],
+  ['allow', 'git commit --reuse-message=HEAD -m "bad message"'],
+  ['allow', 'git commit --no-edit'],
+  ['allow', 'git commit -- -m "bad message"'],
+  ['allow', 'git commit -a'],
+  // readable means one whole quoted span or one bare word
+  ['allow', 'git commit -m "bad"\'b\''],
+  ['allow', 'git commit -m "bad message"x'],
+  ['allow', 'git commit -m \\"bad message\\"'],
+  ['allow', 'git commit -m $(echo bad)'],
+  ['allow', 'git commit -m "bad $(echo x)"'],
+  ['allow', 'git commit -m >out'],
+  ['block', 'git commit -m "bad message" > /tmp/out'],
+  ['block', 'git commit -m "bad message" 2>&1'],
+  ['allow', 'git commit -m "feat: ok" > /tmp/out'],
+  ['allow', 'git commit -m "feat: ok" -m "multi\nline"'],
+  ['block', 'git commit -m "bad\nmessage"'],
+  // a subshell loses its closing paren, which is not part of the message
+  ['allow', '(git commit -m "feat: ok")'],
+  ['block', '(git commit -m "bad message")'],
+  ['allow', '(cd x && git commit -m "feat: ok")'],
+  ['block', '(cd x && git commit -m "bad message")'],
+  ['block', '(git add . && git commit -m bad)'],
+  ['allow', '(git commit -m "feat: ok (x)")'],
+  // flock
+  ['block', 'flock /tmp/x git commit -m "bad message"'],
+  ['allow', 'flock /tmp/x git commit -m "feat: ok"'],
+  ['block', 'flock /tmp/x -c "git commit -m bad"'],
+  ['allow', 'flock /tmp/x -c "git commit -m feat:\\ ok"'],
+  ['block', 'flock -c /tmp/x "git commit -m bad"'],
+  ['block', 'flock --command /tmp/x "git commit -m bad"'],
+  ['block', 'flock /tmp/x --command "git commit -m bad"'],
+  ['block', 'flock -n /tmp/x git commit -m "bad message"'],
+  ['block', 'flock -w 5 /tmp/x git commit -m "bad message"'],
+  ['block', 'flock -w5 /tmp/x git commit -m "bad message"'],
+  ['block', 'flock -nw 5 /tmp/x git commit -m "bad message"'],
+  ['block', 'flock --timeout 5 /tmp/x git commit -m "bad message"'],
+  ['block', 'flock --timeout=5 /tmp/x git commit -m "bad message"'],
+  ['block', 'flock -E 3 /tmp/x git commit -m "bad message"'],
+  ['block', 'flock -- /tmp/x git commit -m "bad message"'],
+  ['block', 'sudo flock /tmp/x git commit -m "bad message"'],
+  ['block', 'flock /tmp/x sudo git commit -m "bad message"'],
+  ['allow', 'flock 9'],
+  ['allow', 'flock -u 9'],
+  ['allow', 'flock /tmp/x'],
+  ['allow', 'flock /tmp/x ls'],
+  ['allow', 'flock -nc /tmp/x "git commit -m bad"'],
+  ['allow', 'flock /tmp/x -c "git commit -m \\"bad message\\""'],
+  ['block', 'flock /tmp/x git -C . commit -m "bad message"'],
+  // heredoc messages, as agents write them: always allowed
+  ['allow', 'git commit -m "$(cat <<\'EOF\'\nfeat: valid\n\nsaid "hi" and \'x\'\n-m bad\n-am\nEOF\n)"'],
+  ['allow', 'git commit -m "$(cat <<\'EOF\'\nfeat: valid\n\nsaid "hi" and \'x\'\n-m bad\n-am\nEOF\n)" -m "Refs: #7"'],
+  ['allow', 'git commit -am "$(cat <<\'EOF\'\nfeat: valid\n\n-m bad\nEOF\n)" -m "Refs: #7"'],
+  ['allow', 'git commit -m "$(cat <<\'EOF\'\nbad subject here\nEOF\n)"'],
+  ['allow', 'git commit -m "$(cat <<\'EOF\'\nfeat: valid\nEOF\n)" <<< "x"'],
+  ['allow', 'git commit -m "$(cat <<EOF\nfeat: valid "x" \'y\'\nEOF\n)"'],
+  ['allow', 'git add . && git commit -m "$(cat <<\'EOF\'\nfeat: valid\n\n-am "x"\nEOF\n)" -m "Refs: #7" 2>&1'],
+];
+for (const [want, cmd] of VERDICTS) {
+  const r = runHook(cmd);
+  ok(`#437 ${want}: ${JSON.stringify(cmd)}`, want === 'block' ? isBlock(r) : isAllow(r));
+}
+ok('#437 env -S with escaped quotes and a cluster keeps failing open', isAllow(runHook('env -S "git commit -am \\"bad subject\\""')));
+ok('#437 xargs -I with a cluster keeps failing open', isAllow(runHook('printf x | xargs -I{} git commit -am "{}"')));
+ok('#437 a cluster does not hide a Co-Authored-By trailer',
+  runHook('git commit -am "feat: a" -m "Co-Authored-By: x"').out.includes('CO_AUTHORED_BY_FORBIDDEN'));
+ok('#437 a Co-Authored-By trailer behind flock is blocked',
+  runHook('flock /tmp/x git commit -m "feat: ok\n\nCo-Authored-By: A <a@b.c>"').out.includes('CO_AUTHORED_BY_FORBIDDEN'));
+// Known gap, pinned: an abbreviated long option is not recognised, so it is allowed.
+ok('#437 abbreviated --mess is a documented gap, allowed', isAllow(runHook('git commit --mess "bad message"')));
+
 console.log(`✓ commit-guard: ${passed} assertions passed`);
