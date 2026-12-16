@@ -78,10 +78,10 @@ function makeTracker(init = {}) {
     list: () => {
       if (t.failOn === 'list') return res('', 1, 'gh: HTTP 502');
       if (t.badJson) return res('not json');
-      // --slurp wraps the pages in one outer array: pages of two.
-      const pages = [];
-      for (let i = 0; i < t.issues.length; i += 2) pages.push(t.issues.slice(i, i + 2));
-      return res(JSON.stringify(pages));
+      if (t.rawList !== undefined) return res(t.rawList);
+      // what the --jq filter prints: one tojson document per issue, only the used fields
+      const lines = t.issues.map((i) => JSON.stringify({ number: i.number, html_url: i.html_url, state: i.state, state_reason: i.state_reason, labels: i.labels.map((l) => l.name), pull_request: !!i.pull_request, body: i.body }));
+      return res(lines.map((l) => `${l}\n`).join(''));
     },
     tree: () => res(`${TREE}\n`),
     commit: (args) => res(`${t.addCommit(args.find((a) => a.startsWith('message=')).slice(8))}\n`),
@@ -231,7 +231,26 @@ const numbers = (r) => r.json.successors.map((s) => s.number);
 }
 {
   const many = Array.from({ length: 7 }, (_, k) => issue(100 + k, k === 6 ? 'Revisits: #5' : 'x'));
-  ok('every page of the listing is read', numbers(run(makeTracker({ issues: many }), check())).join() === '106');
+  ok('every issue of the listing is read', numbers(run(makeTracker({ issues: many }), check())).join() === '106');
+}
+{
+  const t = makeTracker({ issues: [issue(9, 'intro\nRevisits: #5\nquote \" and \\ and \u2028 line sep \u2029 end')] });
+  const r = run(t, check());
+  ok('a body with newlines, quotes and U+2028 survives the line format', r.code === 0 && r.json.status === 'single');
+  ok('the listing asks gh for one JSON document per line', /--paginate/.test(t.calls[0]) && /--jq/.test(t.calls[0]) && /tojson/.test(t.calls[0]) && !/--slurp/.test(t.calls[0]));
+  const tl = makeTracker({ issues: [issue(9, 'x\u2028Revisits: #5')] });
+  ok('U+2028 is not a line break: it does not start a Revisits line', run(tl, check()).json.status === 'none');
+  const te = makeTracker();
+  te.rawList = '';
+  const re = run(te, check());
+  ok('an empty repo (no output) is none, not an error', re.code === 0 && re.json.status === 'none');
+  const tt = makeTracker();
+  tt.rawList = `${JSON.stringify({ number: 9, state: 'open', body: 'Revisits: #5', labels: [] })}\n{"number":10,"sta`;
+  const rt = run(tt, check());
+  ok('a truncated last line is an error, never none', rt.code === 1 && rt.json.status === 'error');
+  const tn = makeTracker();
+  tn.rawList = '[1,2]\n';
+  ok('a line that is not an issue is an error', run(tn, check()).code === 1);
 }
 
 // --- check: errors -----------------------------------------------------------------
@@ -677,12 +696,13 @@ for (const argv of [[], ['bogus'], ['check'], ['check', '--repo', REPO], ['check
 }
 
 // --- end-to-end with a fake gh on PATH ---------------------------------------------
+const url0 = (n) => `https://github.com/${REPO}/issues/${n}`;
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revisit-lock-'));
   const binDir = path.join(tmp, 'bin');
   fs.mkdirSync(binDir);
   const listing = path.join(tmp, 'listing.json');
-  fs.writeFileSync(listing, JSON.stringify([[issue(9, 'Revisits: #5')]]));
+  fs.writeFileSync(listing, `${JSON.stringify({ number: 9, html_url: url0(9), state: 'open', state_reason: null, labels: [], pull_request: false, body: 'Revisits: #5' })}\n`);
   fs.writeFileSync(path.join(binDir, 'gh'), `#!/bin/sh\ncat "${listing}"\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: binDir + path.delimiter + process.env.PATH };
   const res = spawnSync('node', [scriptPath, ...check()], { encoding: 'utf8', env });

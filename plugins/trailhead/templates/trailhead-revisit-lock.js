@@ -162,24 +162,24 @@ function successorsOf(issues, decision, repo, except = []) {
 
 // --- listing ------------------------------------------------------------------
 
-// { issues:[...] } or { error }. `--slurp` wraps every page in one outer array.
+// One JSON document per line, like the other templates' `--paginate --jq ... | tojson`;
+// only the fields the matching uses are selected.
+const LIST_JQ = '.[] | {number, html_url, state, state_reason, labels: [.labels[].name], pull_request: (.pull_request != null), body} | tojson';
+
+// { issues:[...] } or { error }. No output at all is an empty repo; a non-zero exit or
+// any line that does not parse fails closed.
 function listIssues(run, repo) {
-  const r = run(['api', '--paginate', '--slurp', `repos/${repo}/issues?state=all&sort=created&direction=asc&per_page=100`]);
+  const r = run(['api', '--paginate', `repos/${repo}/issues?state=all&sort=created&direction=asc&per_page=100`, '--jq', LIST_JQ]);
   if (r.status !== 0) return { error: `gh api issues listing failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
-  let j;
-  try { j = JSON.parse(r.stdout); } catch { return { error: 'issues listing returned unparseable JSON' }; }
-  if (!Array.isArray(j)) return { error: 'issues listing returned unexpected JSON' };
-  const issues = j.flat().filter((i) => i && typeof i === 'object');
-  if (issues.some((i) => !Number.isInteger(i.number))) return { error: 'issues listing returned unexpected JSON' };
+  const issues = [];
+  for (const line of r.stdout.split('\n')) {
+    if (!line.trim()) continue;
+    let j;
+    try { j = JSON.parse(line); } catch { return { error: 'issues listing returned unparseable JSON' }; }
+    if (!j || typeof j !== 'object' || !Number.isInteger(j.number)) return { error: 'issues listing returned unexpected JSON' };
+    issues.push(j);
+  }
   return { issues };
-}
-
-// --- check --------------------------------------------------------------------
-
-function verdict(successors) {
-  if (successors.length === 0) return 'none';
-  if (successors.length === 1) return 'single';
-  return successors.some((s) => s.state === 'open') ? 'duplicate' : 'duplicate-closed';
 }
 
 // --- flagging -----------------------------------------------------------------
