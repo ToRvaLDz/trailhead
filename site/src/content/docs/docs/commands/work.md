@@ -23,7 +23,7 @@ Work the next frontier ticket, or the one you name.
 
 1. For a named ticket, first checks that it is open. A closed, superseded, out-of-scope or nonexistent number stops right there, before any setup, and trailhead suggests the next step (for a defect in closed work, a new `bug`).
 2. Picks the map (the one you named, else the active map; if several are open and none is active, it asks) and, without a named ticket, takes the recommended one: the ticket that continues or was unblocked by the last one closed, else the one that unblocks the most work, else a logical prerequisite, else the oldest. It names the reason in one line and lists the other ready tickets as alternatives. The handoff at the end of every ticket recommends the next one by the same reasoning, so you never have to ask what comes next.
-3. Claims the ticket by assigning it to you. On a claim collision it stops and asks.
+3. Claims the ticket: it locks it for this session, then assigns it to you. If another of your own sessions already holds the lock it stops before changing anything and asks whether to leave it or take it over; on a claim collision with another person it stops and asks.
 4. Resolves isolation. Under the default `isolation: auto` it asks whether you will work more than one ticket at once on this machine (your answer is remembered for the working stretch, and the ask is skipped when the session is already inside the ticket's own worktree); yes gives a `git worktree` (or a `clone` for a submodule repo), no keeps the current checkout. An explicit `none`, `worktree` or `clone` is honoured as set.
 5. Writes the session-ticket marker and syncs the commit-msg hook (see [Hooks](/docs/hooks#commit-msg-hook)).
 6. Briefs you on what resolving the ticket will do and asks whether to change anything. A change consistent with the ticket is folded in; a divergent one is offered as work-as-is or a separate new ticket, never forced. The menu is skipped, replaced by a one-line note ("working X (#n), scope as just agreed"), when this same session just shaped the ticket: it created it from your own request (`todo`, `bug`, `idea`, `seed`, `ticket`, `quick` text, or an approved split child) or concluded a `grill <ticket>` on it. Tickets created in bulk (`new`, `adopt`, `inbox`) still get the menu.
@@ -64,7 +64,7 @@ Work one ticket whole, never splitting.
 **What it does**
 
 1. For a number, checks the ticket is open (same early stop as `work`). For text, opens the whiteboard ticket with a one-line confirmation.
-2. Claims it and sets up isolation and the commit-msg hook exactly as `work` does.
+2. Claims it (lock included, so a ticket another of your sessions holds is asked about, as in `work`) and sets up isolation and the commit-msg hook exactly as `work` does.
 3. Size-triages at the start, every time, whatever `effort` is set to. On a trivial or small change it offers one consolidated option to skip the heavy steps (plan pass, TDD, cross-AI review, full code review, goal-backward verify) and goes lean only on an explicit yes. The correctness spine always stays.
 4. Runs the full cycle: grills only if a blocking ambiguity surfaces, and never splits, however big the ticket turns out. New scope that surfaces is captured out, not folded in.
 5. Resolves, closes, and hands off. For a new whiteboard ticket the dashboard refreshes at the handoff.
@@ -101,7 +101,7 @@ Checkpoint the ticket in play so anyone can resume it.
 
 1. Commits any work in progress as atomic commits so nothing is stranded.
 2. Posts a `PAUSED` checkpoint: what is done, the exact next step, and local state (branch, the worktree or clone path under isolation, how to run it), then adds the `trailhead:paused` label so the ticket shows under `Paused` on every surface (panel, map, whiteboard, dashboard). A paused ticket is off the frontier until resumed: bare `/trailhead:work` never picks it, `/trailhead:resume` (or an explicit `work <n>` / `quick <n>`) takes it back.
-3. Keeps your claim if you will return soon, or releases it (unassigns) if the pause is open-ended so someone else can take over.
+3. Keeps your claim if you will return soon, or releases it (unassigns) if the pause is open-ended so someone else can take over. Either way the session's lock is released, so another of your sessions can resume the ticket without a question. If another session has taken the ticket over meanwhile, the pause posts nothing and tells you.
 4. Refreshes the dashboard if the paused ticket is a whiteboard quick whose refresh was still deferred.
 
 **What it writes**
@@ -134,7 +134,7 @@ Resume a paused ticket from its checkpoint.
 **What it does**
 
 1. Reads the ticket's latest `PAUSED` checkpoint and the `DISCUSS` and `PLAN` comments above it.
-2. Picks up at the recorded next step. A released ticket can be resumed by anyone; a still-claimed one only by its owner. Once the claim is confirmed it removes the `trailhead:paused` label (a refused resume leaves the ticket paused); a `work` or `quick` claim of a paused ticket drops it too.
+2. Picks up at the recorded next step. If another of your sessions holds the ticket, it asks first: leave it, or take it over. A released ticket can be resumed by anyone; a still-claimed one only by its owner. Once the claim is confirmed it removes the `trailhead:paused` label (a refused resume leaves the ticket paused); a `work` or `quick` claim of a paused ticket drops it too.
 3. Under `worktree` or `clone` isolation, re-enters the workspace recorded in the checkpoint.
 
 **What it writes**
@@ -240,10 +240,11 @@ Run a chosen scope autonomously until a stop condition or exhaustion, in up to 4
 5. Under `git: main`, merges each verified worktree slot branch into the local trunk (fast-forward, else a merge commit), never pushed, one at a time after the stale-base check, then resolves the ticket and unblocks its dependents. Under `git: pr`, for clone slots, and for an explicit `worktree` or `clone` in a sequential run, the branch is held: the ticket is marked needs-you for integration, with its branch and workspace kept and listed.
 6. When a slot branch conflicts, aborts the merge (the trunk is untouched), keeps the branch and its workspace, and opens or updates one merge ticket per map (or for the whiteboard) listing each unmerged branch with its ticket, workspace, conflicting files and a suggested merge order. The conflicting ticket stays open, so its dependents stay blocked.
 7. Drives the agent-performable acceptance steps itself and never picks skip. Human-only steps go to a UAT follow-up (reused if one is open, else opened) carrying the numbered checklist, then the parent resolves. Only the configured `uat.setup` runs.
-8. Takes advisory choices as the delegate option without the confirm gate. Anything that needs you is parked at once and the run continues: decision convergences, scope or destination changes, out-of-scope rulings, routing a deferred line, closing an exhausted map, a claim collision, fog, HITL tasks with human-only steps, a stale-base stop, a failing UAT setup, an error looking up the UAT follow-up, and a plan review whose blocking concerns survive the rounds.
+8. Takes advisory choices as the delegate option without the confirm gate. Anything that needs you is parked at once and the run continues: decision convergences, scope or destination changes, out-of-scope rulings, routing a deferred line, closing an exhausted map, a claim collision with another person, fog, HITL tasks with human-only steps, a stale-base stop, a failing UAT setup, an error looking up the UAT follow-up, and a plan review whose blocking concerns survive the rounds.
 9. Never performs a release, `git push`, PR, delete or force, or any outward-facing action: that ticket is marked needs-you. Local commits and the local slot merge are not rail actions.
 10. On a ticket that will not verify it extends past the normal fix rounds (no-progress rule, plus up to 3 extra rounds), then pauses the stuck ticket with its claim and moves on.
-11. Prints a live progress line naming the tickets in the slots. Esc or Stop interrupts safely: it writes nothing, so every in-flight ticket keeps its claim and Esc leaves the same trace as a crash. Run `/trailhead:auto` again: it writes the missing `PAUSED` checkpoint (naming workspace and branch) and resumes; in the same session it reuses the run's choices, a new session asks again.
+11. Never asks about a ticket another of your sessions holds, and never parks it: it skips the ticket and names the holder in the run report. The one exception is a ticket held by an earlier run of its own that you chose to resume, which it takes over. If a lock cannot be taken (no write access, GitHub down) it carries on with the assignee alone and says so in the report.
+12. Prints a live progress line naming the tickets in the slots. Esc or Stop interrupts safely: it writes nothing, so every in-flight ticket keeps its claim and Esc leaves the same trace as a crash. Run `/trailhead:auto` again: it writes the missing `PAUSED` checkpoint (naming workspace and branch) and resumes; in the same session it reuses the run's choices, a new session asks again.
 
 A parked ticket gets a `NEEDS YOU` comment saying what you must do, is unassigned, and carries the `trailhead:needs-you` label. It stays on your frontier and map and `/trailhead:work` still offers it, but runs skip it until you clear it (a `work` or `quick` claim clears it, or remove the label by hand). It also marks the open tickets of a duplicate revisit (two tickets that revisit the same decision), where the claim of whoever is working a ticket is kept.
 
