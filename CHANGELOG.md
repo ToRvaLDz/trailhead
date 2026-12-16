@@ -2,6 +2,28 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.24.0 (2026-12-16)
+
+### Why
+You can run several sessions on one GitHub account without two of them working the same ticket. A green result is also harder to fake: the review catches a test that was weakened to pass, and checks run on freshly installed dependencies after a lockfile change.
+
+### Added
+- **Claim lock between your own sessions (#441).** A session that claims a ticket also takes a lock on it. A second session of the same account finds the lock, touches nothing and asks whether to leave the ticket or take it over. Pausing, parking or closing the ticket releases the lock, and a resumed autonomous run takes back only its own.
+- **Lock on a revisited decision (#439, #442).** Reopening a closed decision locks it first, so two sessions cannot write two competing successors. Duplicates that already exist are both flagged for you to settle.
+- **Weakened tests are reported (#443).** The code review lists the tests that existed before the ticket and that its commits changed, and reports each one loosened, skipped or deleted with no reason in the ticket or the plan. It is Critical when that behaviour was not meant to change. The executor reports every such test it touched.
+
+### Changed
+- **Dependencies reinstalled after a lockfile change (#438).** When a sync changes a lockfile, trailhead runs the project's own install before any check or test, and reports a failed install apart from a test failure. A check's result is the exit status of the command itself, never of a pipe into `tail` or `grep`.
+- **A new ticket says where it landed.** Every report of a newly opened ticket names its map, or the whiteboard.
+
+### Fixed
+- **Secret-read guard (#435).** It now sees files behind upload operands (`curl -d @.env`, `-F f=@.env`), `env -S` payloads and `bash -lc` strings, and blocks launcher strings, scripts piped to a shell and expansions that reach a secret file.
+- **Commit guard (#437, #444).** It reads clustered options (`-am`, `-qm`), checks commits behind `flock`, and no longer blocks a valid commit whose message comes from a shell variable or substitution.
+- **Signed commits (#436).** The helpers no longer misread git output when `log.showSignature` is on.
+
+### Docs
+- The README badges count 25 commands and 12 guardrail hooks.
+
 ## 0.23.0 (2026-12-14)
 
 ### Why
