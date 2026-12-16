@@ -25,6 +25,8 @@ Whenever you are about to write findings, notes, follow-up work or surfaced scop
 - **Open** → write there as proposed.
 - **Closed** → do not write there: a closed ticket is not tracking, so nothing written on it surfaces again. Open a new ticket instead, carrying `Surfaced from: <ticket in play name+link>` plus a pointer to the closed one (`Follows up: <closed ticket name+link>`), landed by the rules above. Tell the user in one line that the intended target was closed and what was opened instead.
 
+One exception, decided by the maintainer: a closed successor of a duplicate revisit (`revisit-lock.md`) gets the single line `Duplicate revisit tracked in: <open ticket url>`, a pointer to the open ticket that carries the action, and nothing else: no finding, no request, no `NEEDS YOU`.
+
 This holds for map issues too: a closed map is not a destination, route per the rules above. Under an autonomous run the same holds; a new ticket that falls to rule 3 becomes a pending follow-up, as stated above.
 
 ## Say what you opened, and where
