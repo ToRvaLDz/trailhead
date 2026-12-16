@@ -11,21 +11,31 @@
 //   node trailhead-auto-run.js start --repo <dir> --scope <s> --slots <n> --review <r> [--replace]
 //   node trailhead-auto-run.js read --repo <dir>
 //   node trailhead-auto-run.js skip --repo <dir> --ticket <n>
+//   node trailhead-auto-run.js adopt --repo <dir>
 //   node trailhead-auto-run.js unmerged --repo <dir> --ticket <n> --branch <b>
 //        [--file <path> ...] [--merge-ticket <n>]
 //   node trailhead-auto-run.js clear --repo <dir>
 // --repo defaults to cwd. File shape:
-//   { version: 1, scope, slots, review, session, skip: [<n>...],
+//   { version: 1, scope, slots, review, session, holders: [<id>...], skip: [<n>...],
 //     unmerged: [{ ticket, branch, files: [...], mergeTicket: <n>|null }],
 //     startedAt, updatedAt }
 // scope: map:<n> | whiteboard | everything (trailhead-auto-queue.js tokens).
 // slots: 1 to 4. review: config | 1 | 2 | 3 | until (plan-review-rounds
 // tokens) or skip (the ask was skipped). session: CLAUDE_CODE_SESSION_ID at
 // start (null when unset, as on Codex).
+// holders (#441): the claim-lock identities (trailhead-claim-lock.js `identity`, e.g.
+// claude:<id>) of every session that has run this record, oldest first. A claim lock
+// held by an entry listed BEFORE the running session's own entry is a crashed run's own
+// lock and may be taken over without asking; any other holder is another session.
+// `start` writes the first entry, `adopt` moves or appends the current session to the
+// end and updates `session`. A record without the field reads as an empty list. A
+// session with no id in its environment writes no entry (an anon id could not be
+// matched after a crash).
 // Prints one JSON line {"status","path","record"?,"sameSession"?,"message"?}.
 //   start:    written | exists (record on file, kept unless --replace) | skipped
 //   read:     found (+ sameSession) | absent | corrupt | skipped
-//   skip, unmerged: written | absent | corrupt | skipped
+//   skip, unmerged, adopt: written | absent | corrupt | skipped
+//   (adopt answers skipped, with a message, when the environment carries no session id)
 //   clear:    cleared | absent | skipped
 // A corrupt file (unparseable, or an invalid version/scope/slots/review) is
 // reported and never rewritten except by `start --replace`; invalid list
@@ -38,17 +48,19 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { prepareRuntimeFile } = require('./trailhead-runtime-dir.js');
+const { identity } = require('./trailhead-claim-lock.js');
 
 const STATE_DIR = '.trailhead';
 const STATE_FILE = 'auto-run.json';
 const VERSION = 1;
 const REVIEWS = ['config', '1', '2', '3', 'until', 'skip'];
 const SCOPE_RE = /^(map:[1-9]\d*|whiteboard|everything)$/;
-const COMMANDS = ['start', 'read', 'skip', 'unmerged', 'clear'];
+const COMMANDS = ['start', 'read', 'skip', 'adopt', 'unmerged', 'clear'];
 const FLAGS = {
   start: ['--repo', '--scope', '--slots', '--review', '--replace'],
   read: ['--repo'],
   skip: ['--repo', '--ticket'],
+  adopt: ['--repo'],
   unmerged: ['--repo', '--ticket', '--branch', '--file', '--merge-ticket'],
   clear: ['--repo'],
 };
@@ -66,6 +78,15 @@ function cleanTickets(list) {
   if (!Array.isArray(list)) return [];
   return [...new Set(list.filter(isPosInt))].sort((a, b) => a - b);
 }
+
+// Holders: non-empty single lines, no doubles, in file order (the order is the meaning).
+function cleanHolders(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter(isLine).map((h) => h.trim()))];
+}
+
+// The current session moved or appended to the end.
+const withHolder = (holders, id) => [...holders.filter((h) => h !== id), id];
 
 // Una voce unmerged valida o null (la voce invalida viene scartata).
 function cleanUnmerged(raw) {
@@ -105,6 +126,7 @@ function sanitizeRecord(raw) {
       slots: raw.slots,
       review: raw.review,
       session: typeof raw.session === 'string' && raw.session !== '' ? raw.session : null,
+      holders: cleanHolders(raw.holders),
       skip: cleanTickets(raw.skip),
       unmerged: cleanUnmergedList(raw.unmerged),
       startedAt: typeof raw.startedAt === 'string' ? raw.startedAt : null,
@@ -224,6 +246,8 @@ function main(argv, { cwd, stdout, stderr, env, fs: fsMod, now } = {}) {
 
     const sessionEnv = env_.CLAUDE_CODE_SESSION_ID;
     const session = typeof sessionEnv === 'string' && sessionEnv !== '' ? sessionEnv : null;
+    const claim = identity(env_);
+    const holder = claim.generated ? null : claim.id;
     const existing = readFile(file, fs_);
 
     if (parsed.command === 'read') {
@@ -250,6 +274,7 @@ function main(argv, { cwd, stdout, stderr, env, fs: fsMod, now } = {}) {
         slots: parsed.slots,
         review: parsed.review,
         session,
+        holders: holder ? [holder] : [],
         skip: [],
         unmerged: [],
         startedAt: stamp,
@@ -260,7 +285,7 @@ function main(argv, { cwd, stdout, stderr, env, fs: fsMod, now } = {}) {
       return 0;
     }
 
-    // skip / unmerged: servono un record leggibile.
+    // skip / adopt / unmerged: servono un record leggibile.
     if (existing.status !== 'found') {
       const result = { status: existing.status, path: file };
       if (existing.message) result.message = existing.message;
@@ -268,7 +293,13 @@ function main(argv, { cwd, stdout, stderr, env, fs: fsMod, now } = {}) {
       return 0;
     }
     const base = existing.record;
-    const next = parsed.command === 'skip'
+    if (parsed.command === 'adopt' && !holder) {
+      writeResult(out, { status: 'skipped', path: file, message: 'no session id in the environment, record left as it is' });
+      return 0;
+    }
+    const next = parsed.command === 'adopt'
+      ? { ...base, session, holders: withHolder(base.holders, holder) }
+      : parsed.command === 'skip'
       ? { ...base, skip: cleanTickets([...base.skip, parsed.ticket]) }
       : {
         ...base,

@@ -52,10 +52,11 @@ const START = (dir, extra = []) => ['start', '--repo', dir, '--scope', 'map:12',
   ok('start: exit 0, one line, status written', r.code === 0 && r.lines.length === 1 && r.lines[0].status === 'written');
   ok('start: output carries path and record', r.lines[0].path === recPath(dir) && r.lines[0].record.scope === 'map:12');
   ok('start: exact key set', JSON.stringify(Object.keys(rec)) ===
-    JSON.stringify(['version', 'scope', 'slots', 'review', 'session', 'skip', 'unmerged', 'startedAt', 'updatedAt']));
+    JSON.stringify(['version', 'scope', 'slots', 'review', 'session', 'holders', 'skip', 'unmerged', 'startedAt', 'updatedAt']));
   ok('start: values', rec.version === 1 && rec.scope === 'map:12' && rec.slots === 2 && rec.review === '2');
   ok('start: empty lists', Array.isArray(rec.skip) && rec.skip.length === 0 && Array.isArray(rec.unmerged) && rec.unmerged.length === 0);
   ok('start: session from env', rec.session === 'sess-1');
+  ok('start: holders carry the claim identity of the session', JSON.stringify(rec.holders) === JSON.stringify(['claude:sess-1']));
   ok('start: timestamps ISO and equal', rec.startedAt === '2026-10-20T10:00:00.000Z' && rec.updatedAt === rec.startedAt);
   ok('start: no temp file left', JSON.stringify(trailheadFiles(dir)) === JSON.stringify(['auto-run.json']));
 }
@@ -65,6 +66,13 @@ const START = (dir, extra = []) => ['start', '--repo', dir, '--scope', 'map:12',
   const dir = mktmp();
   run(START(dir), { env: {} });
   ok('start: session unset -> null', readRec(dir).session === null);
+  ok('start: no session id -> no holder (an anon id is no use after a crash)', JSON.stringify(readRec(dir).holders) === '[]');
+  const dirC = mktmp();
+  run(START(dirC), { env: { CLAUDE_CODE_SESSION_ID: 'sess-1', CODEX_THREAD_ID: 'thr-1' } });
+  ok('start: both hosts give the combined claim identity', JSON.stringify(readRec(dirC).holders) === JSON.stringify(['claude:sess-1+codex:thr-1']));
+  const dirX = mktmp();
+  run(START(dirX), { env: { CODEX_THREAD_ID: 'thr-1' } });
+  ok('start: a Codex run records its thread as holder, session stays null', JSON.stringify(readRec(dirX).holders) === JSON.stringify(['codex:thr-1']) && readRec(dirX).session === null);
   const dir2 = mktmp();
   run(START(dir2), { env: { CLAUDE_CODE_SESSION_ID: '' } });
   ok('start: session empty -> null', readRec(dir2).session === null);
@@ -171,6 +179,72 @@ for (const review of ['config', '1', '2', '3', 'until', 'skip']) {
     rec.unmerged[1].files.length === 0 && rec.unmerged[1].mergeTicket === null);
 }
 
+// --- holders and adopt (#441) ---------------------------------------------------
+{
+  const dir = mktmp();
+  const A = { CLAUDE_CODE_SESSION_ID: 'sess-A' };
+  const B = { CLAUDE_CODE_SESSION_ID: 'sess-B' };
+  const C = { CLAUDE_CODE_SESSION_ID: 'sess-C' };
+  run(START(dir), { env: A });
+  const r = run(['adopt', '--repo', dir], { env: B });
+  const rec = readRec(dir);
+  ok('adopt: written, one line', r.code === 0 && r.lines.length === 1 && r.lines[0].status === 'written' && r.lines[0].record.session === 'sess-B');
+  ok('adopt: appends the new session to the end and updates session', JSON.stringify(rec.holders) === JSON.stringify(['claude:sess-A', 'claude:sess-B']) && rec.session === 'sess-B');
+  ok('adopt: nothing else changes', rec.scope === 'map:12' && rec.slots === 2 && rec.review === '2' && rec.startedAt === '2026-10-20T10:00:00.000Z');
+  run(['adopt', '--repo', dir], { env: B });
+  ok('adopt: the same session twice adds no entry', JSON.stringify(readRec(dir).holders) === JSON.stringify(['claude:sess-A', 'claude:sess-B']));
+  run(['adopt', '--repo', dir], { env: A });
+  ok('adopt: an earlier session moves to the end', JSON.stringify(readRec(dir).holders) === JSON.stringify(['claude:sess-B', 'claude:sess-A']) && readRec(dir).session === 'sess-A');
+  run(['adopt', '--repo', dir], { env: C });
+  ok('adopt: a second crash keeps every earlier session, in order', JSON.stringify(readRec(dir).holders) === JSON.stringify(['claude:sess-B', 'claude:sess-A', 'claude:sess-C']));
+  const read = run(['read', '--repo', dir], { env: C });
+  ok('read: sameSession follows the adopted session', read.lines[0].sameSession === true && read.lines[0].record.holders.length === 3);
+}
+{
+  const dir = mktmp();
+  run(START(dir), { env: { CODEX_THREAD_ID: 'thr-1' } });
+  const r = run(['adopt', '--repo', dir], { env: { CODEX_THREAD_ID: 'thr-2' } });
+  ok('adopt: a Codex session is adopted with session null', r.lines[0].status === 'written' && JSON.stringify(readRec(dir).holders) === JSON.stringify(['codex:thr-1', 'codex:thr-2']) && readRec(dir).session === null);
+}
+{
+  const dir = mktmp();
+  run(START(dir), { env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } });
+  const before = fs.readFileSync(recPath(dir), 'utf8');
+  const r = run(['adopt', '--repo', dir], { env: {} });
+  ok('adopt: no session id leaves the record alone and says skipped', r.code === 0 && r.lines[0].status === 'skipped' && /session/.test(r.lines[0].message) && fs.readFileSync(recPath(dir), 'utf8') === before);
+}
+{
+  const dir = mktmp();
+  const a = run(['adopt', '--repo', dir], { env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } });
+  ok('adopt: absent record, nothing written', a.code === 0 && a.lines[0].status === 'absent' && trailheadFiles(dir).length === 0);
+  fs.mkdirSync(path.join(dir, '.trailhead'));
+  fs.writeFileSync(recPath(dir), '{not json');
+  const c = run(['adopt', '--repo', dir], { env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } });
+  ok('adopt: corrupt record is reported and untouched', c.lines[0].status === 'corrupt' && fs.readFileSync(recPath(dir), 'utf8') === '{not json');
+}
+{
+  // An old record has no holders: it reads as an empty list, and adopt starts it.
+  const dir = mktmp();
+  fs.mkdirSync(path.join(dir, '.trailhead'));
+  fs.writeFileSync(recPath(dir), JSON.stringify({ version: 1, scope: 'whiteboard', slots: 1, review: 'config', session: 'old', skip: [], unmerged: [], startedAt: 'a', updatedAt: 'b' }));
+  const r = run(['read', '--repo', dir]);
+  ok('read: a record without holders reads as an empty list', r.lines[0].status === 'found' && JSON.stringify(r.lines[0].record.holders) === '[]');
+  run(['adopt', '--repo', dir], { env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } });
+  ok('adopt: an old record gets the current session as its only holder', JSON.stringify(readRec(dir).holders) === JSON.stringify(['claude:sess-A']));
+  // Invalid entries are dropped, the order of the rest is kept (it is not sorted).
+  fs.writeFileSync(recPath(dir), JSON.stringify({ version: 1, scope: 'whiteboard', slots: 1, review: 'config', session: null, holders: ['z', '', 5, 'a', 'z', 'a\nb', null], skip: [], unmerged: [], startedAt: 'a', updatedAt: 'b' }));
+  ok('read: holders are cleaned, deduped, unsorted', JSON.stringify(run(['read', '--repo', dir]).lines[0].record.holders) === JSON.stringify(['z', 'a']));
+  ok('sanitizeRecord: a non-array holders is an empty list', JSON.stringify(sanitizeRecord({ version: 1, scope: 'whiteboard', slots: 1, review: 'config', holders: 'x' }).record.holders) === '[]');
+}
+{
+  // skip and unmerged keep the holders.
+  const dir = mktmp();
+  run(START(dir), { env: { CLAUDE_CODE_SESSION_ID: 'sess-A' } });
+  run(['adopt', '--repo', dir], { env: { CLAUDE_CODE_SESSION_ID: 'sess-B' } });
+  run(['skip', '--repo', dir, '--ticket', '5'], { env: { CLAUDE_CODE_SESSION_ID: 'sess-B' } });
+  ok('skip keeps the holders', JSON.stringify(readRec(dir).holders) === JSON.stringify(['claude:sess-A', 'claude:sess-B']));
+}
+
 // --- skip --------------------------------------------------------------------
 {
   const dir = mktmp();
@@ -251,6 +325,8 @@ for (const argv of [
   ['unmerged', '--ticket', '3', '--branch', 'b', '--merge-ticket', 'q'],
   ['read', '--ticket', '3'],
   ['clear', '--replace'],
+  ['adopt', '--ticket', '3'],
+  ['adopt', '--replace'],
   ['skip', '--ticket', '3', '--replace'],
 ]) {
   const dir = mktmp();
