@@ -6,7 +6,7 @@
 // (in later subcommands) locks the decision through a git ref. #439.
 //
 // CLI (all take --decision <n> --repo <owner/name>):
-//   node trailhead-revisit-lock.js check
+//   node trailhead-revisit-lock.js check [--flag [--tracked-in <ticket>]]
 //   node trailhead-revisit-lock.js acquire [--session <id>]
 //   node trailhead-revisit-lock.js release (--dropped <ticket> | --lock <sha>)
 //
@@ -14,6 +14,15 @@
 // with a line starting `Revisits:` that points at the decision. It writes nothing.
 //   {"status":"none"|"single"|"duplicate"|"duplicate-closed","decision":n,
 //    "successors":[{"number","url","state","resolved","needsYou"}],"keep":n|null}
+//
+// check --flag (#439) also marks a duplicate: each OPEN successor gets the needs-you
+// mark (`trailhead-needs-you.js park --keep-claim`: the same text from both sessions, so
+// the comment dedupe holds and both propose the same ticket). A CLOSED successor gets only
+// the one line `Duplicate revisit tracked in: <open ticket url>`, posted after the open
+// ticket carries the action (maintainer's exception to #406). With every successor
+// closed nothing is written unless --tracked-in names an open ticket, which then takes
+// the place of the open successor. Adds "flagged":[{number,state,mark,comment,label}] and
+// "flagFailed":[{number,reason}]; exit 1 when flagFailed is not empty.
 //
 // acquire lists first (a valid successor means `tracked`, no lock), then takes the lock:
 // a commit with no parent and a ref refs/trailhead/revisits/<n> on it, all through the
@@ -31,6 +40,7 @@
 const { spawnSync } = require('child_process');
 const crypto = require('crypto');
 const { gitEnv } = require('./trailhead-git-env.js');
+const needsYou = require('./trailhead-needs-you.js');
 
 const NEEDS_YOU_LABEL = 'trailhead:needs-you';
 const DROPPED_LABELS = ['trailhead:superseded', 'trailhead:out-of-scope'];
@@ -52,7 +62,7 @@ const byNumber = (a, b) => a.number - b.number;
 const POSITIVE_INT = /^[1-9]\d*$/;
 
 const FLAGS = {
-  check: ['--decision', '--repo'],
+  check: ['--decision', '--repo', '--flag', '--tracked-in'],
   acquire: ['--decision', '--repo', '--session'],
   release: ['--decision', '--repo', '--dropped', '--lock'],
 };
@@ -61,9 +71,9 @@ function parseValue(o, flag, v) {
   if (flag === '--repo') {
     if (!/^[^/\s]+\/[^/\s]+$/.test(v)) return `usage: --repo must be owner/name, got: ${v}`;
     o.repo = v;
-  } else if (flag === '--decision' || flag === '--dropped') {
+  } else if (flag === '--decision' || flag === '--dropped' || flag === '--tracked-in') {
     if (!POSITIVE_INT.test(v)) return `usage: ${flag} must be a positive integer, got: ${v}`;
-    o[flag === '--decision' ? 'decision' : 'dropped'] = Number(v);
+    o[{ '--decision': 'decision', '--dropped': 'dropped', '--tracked-in': 'trackedIn' }[flag]] = Number(v);
   } else if (flag === '--lock') {
     if (!SHA_RE.test(v)) return `usage: --lock must be a 40-hex commit sha, got: ${v}`;
     o.lock = v.toLowerCase();
@@ -77,10 +87,11 @@ function parseValue(o, flag, v) {
 function parseArgs(argv) {
   const cmd = argv[0];
   if (!FLAGS[cmd]) return { error: `usage: expected check, acquire or release, got: ${cmd === undefined ? '(nothing)' : cmd}` };
-  const o = { cmd, decision: null, repo: null, session: null, dropped: null, lock: null };
+  const o = { cmd, decision: null, repo: null, session: null, dropped: null, lock: null, flag: false, trackedIn: null };
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
     if (!FLAGS[cmd].includes(flag)) return { error: `usage: unknown argument: ${flag}` };
+    if (flag === '--flag') { o.flag = true; continue; }
     i++;
     if (i >= argv.length) return { error: `usage: ${flag} requires a value` };
     const bad = parseValue(o, flag, argv[i]);
@@ -88,6 +99,7 @@ function parseArgs(argv) {
   }
   if (!o.repo) return { error: `usage: ${cmd} requires --repo` };
   if (!o.decision) return { error: `usage: ${cmd} requires --decision` };
+  if (o.trackedIn && !o.flag) return { error: 'usage: --tracked-in requires --flag' };
   if (cmd === 'release' && (o.dropped === null) === (o.lock === null)) return { error: 'usage: release requires exactly one of --dropped or --lock' };
   return o;
 }
@@ -170,12 +182,115 @@ function verdict(successors) {
   return successors.some((s) => s.state === 'open') ? 'duplicate' : 'duplicate-closed';
 }
 
+// --- flagging -----------------------------------------------------------------
+
+const pointerLine = (url) => `Duplicate revisit tracked in: ${url}`;
+const refs = (list) => list.map((n) => `#${n}`).join(', ');
+
+// The NEEDS YOU reason. It depends only on the successors, so both sessions write the
+// same text (the comment dedupe holds) and propose the same ticket.
+function needsYouText(decision, successors) {
+  const all = successors.map((s) => s.number);
+  const resolved = successors.filter((s) => s.resolved).map((s) => s.number);
+  const parts = [
+    `Duplicate revisit of decision #${decision}: ${refs(all)} each carry a Revisits: line that points at it.`,
+    `Proposed to keep: #${all[0]} (lowest number).`,
+  ];
+  if (resolved.length) parts.push(`Already resolved: ${refs(resolved)}.`);
+  parts.push('Settle which one stands, then close the extra ticket or remove its line.');
+  return parts.join(' ');
+}
+
+// { state, url, comments:[bodies] } or { error }.
+function viewTicket(run, repo, n) {
+  const r = run(['issue', 'view', String(n), '--json', 'state,url,comments', '-R', repo]);
+  if (r.status !== 0) return { error: `gh issue view #${n} failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
+  try {
+    const j = JSON.parse(r.stdout);
+    const list = Array.isArray(j.comments) ? j.comments : [];
+    return { state: String(j.state || '').toUpperCase(), url: String(j.url || ''), comments: list.map((c) => String((c && c.body) || '')) };
+  } catch { return { error: `gh issue view #${n} returned unparseable JSON` }; }
+}
+
+// Mark an open successor through park --keep-claim (it reads the state itself).
+function markOpen(run, o, number, text) {
+  let out = '';
+  needsYou.main(['park', '--issue', String(number), '--reason', text, '--repo', o.repo, '--keep-claim'], { gh: run, stdout: { write: (x) => { out += x; } }, stderr: { write: () => {} } });
+  let j = null;
+  try { j = JSON.parse(out.trim()); } catch { /* handled below */ }
+  if (!j) return { failed: { number, reason: 'needs-you gave no answer' } };
+  if (j.status === 'closed') return { failed: { number, reason: 'state changed, run check again' } };
+  if (j.status !== 'ok') return { failed: { number, reason: j.reason || 'needs-you failed' } };
+  return { entry: { number, state: 'open', mark: 'needs-you', comment: j.commented ? 'posted' : 'present', label: j.labelled ? 'added' : 'present' } };
+}
+
+// The single pointer line on a closed successor, unless the same line is already there.
+function pointClosed(run, o, number, url) {
+  const line = pointerLine(url);
+  const t = viewTicket(run, o.repo, number);
+  if (t.error) return { failed: { number, reason: t.error } };
+  if (t.state === 'OPEN') return { failed: { number, reason: 'state changed, run check again' } };
+  const present = t.comments.some((c) => c.trim() === line);
+  if (!present) {
+    const c = run(['issue', 'comment', String(number), '--body', line, '-R', o.repo]);
+    if (c.status !== 0) return { failed: { number, reason: `gh issue comment failed: ${firstLine(c.stderr) || 'exit ' + c.status}` } };
+  }
+  return { entry: { number, state: 'closed', mark: 'pointer', comment: present ? 'present' : 'posted', label: 'none' } };
+}
+
+// Where the pointer leads: the open ticket that carries the action. { url } | { error }.
+function pointerTarget(run, o, successors, flagged) {
+  if (!successors.some((s) => s.state === 'open')) {
+    if (!o.trackedIn) return { error: 'no open ticket carries the action' };
+    const t = viewTicket(run, o.repo, o.trackedIn);
+    if (t.error) return { error: t.error };
+    if (t.state !== 'OPEN') return { error: `--tracked-in #${o.trackedIn} is not open` };
+    return { url: t.url || `https://github.com/${o.repo}/issues/${o.trackedIn}` };
+  }
+  const carrier = flagged.find((f) => f.state === 'open');
+  const found = carrier && successors.find((s) => s.number === carrier.number);
+  return found ? { url: found.url } : { error: 'no open ticket carries the action' };
+}
+
+// Flag a duplicate: needs-you on every open successor, then the pointer on every closed
+// one. Returns { flagged, flagFailed } or { error } (a --tracked-in ticket that is not open).
+function flagDuplicate(run, o, successors) {
+  const flagged = [];
+  const flagFailed = [];
+  const take = (r) => (r.entry ? flagged.push(r.entry) : flagFailed.push(r.failed));
+  const open = successors.filter((s) => s.state === 'open');
+  const shut = successors.filter((s) => s.state === 'closed');
+  const text = needsYouText(o.decision, successors);
+  if (open.length) open.forEach((s) => take(markOpen(run, o, s.number, text)));
+  const target = pointerTarget(run, o, successors, flagged);
+  if (target.error && !open.length) return { error: target.error };
+  shut.forEach((s) => {
+    if (target.error) flagFailed.push({ number: s.number, reason: `pointer not written: ${target.error}` });
+    else take(pointClosed(run, o, s.number, target.url));
+  });
+  return { flagged, flagFailed };
+}
+
+// --- check --------------------------------------------------------------------
+
+function verdict(successors) {
+  if (successors.length === 0) return 'none';
+  if (successors.length === 1) return 'single';
+  return successors.some((s) => s.state === 'open') ? 'duplicate' : 'duplicate-closed';
+}
+
 function check(run, o, emit) {
   const listed = listIssues(run, o.repo);
   if (listed.error) { emit({ status: 'error', reason: listed.error }); return 1; }
   const successors = successorsOf(listed.issues, o.decision, o.repo);
-  emit({ status: verdict(successors), decision: o.decision, successors, keep: successors.length ? successors[0].number : null });
-  return 0;
+  const status = verdict(successors);
+  const out = { status, decision: o.decision, successors, keep: successors.length ? successors[0].number : null };
+  const flagging = o.flag && (status === 'duplicate' || (status === 'duplicate-closed' && o.trackedIn));
+  if (!flagging) { emit(out); return 0; }
+  const done = flagDuplicate(run, o, successors);
+  if (done.error) { emit({ ...out, status: 'error', reason: done.error }); return 1; }
+  emit({ ...out, ...done });
+  return done.flagFailed.length ? 1 : 0;
 }
 
 // --- git refs (take, read, drop: reused by #441 with its own ref path and subject) ----

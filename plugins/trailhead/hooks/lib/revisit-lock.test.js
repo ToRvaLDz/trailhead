@@ -47,13 +47,22 @@ const commitJson = (sha, message, date = '2026-12-15T18:37:21Z') => JSON.stringi
 // through to the normal behaviour. onDelete runs when a DELETE arrives (before the ref
 // goes), afterDelete once it is gone: both play another session acting in between.
 function makeTracker(init = {}) {
-  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], opts: [], refs: {}, commits: {}, override: init.override || {}, counts: {}, onDelete: null, afterDelete: null };
+  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], opts: [], refs: {}, commits: {}, override: init.override || {}, counts: {}, onDelete: null, afterDelete: null, tickets: {}, beforeView: null, ensured: 0 };
+  t.ticket = (n) => {
+    if (!t.tickets[n]) {
+      const i = t.issues.find((x) => x.number === n) || { state: 'open', labels: [] };
+      t.tickets[n] = { state: String(i.state).toUpperCase(), labels: i.labels.map((l) => l.name), assignees: ['me'], comments: [] };
+    }
+    return t.tickets[n];
+  };
   t.addCommit = (message) => {
     const sha = crypto.createHash('sha1').update(`${message}#${Object.keys(t.commits).length}`).digest('hex');
     t.commits[sha] = message;
     return sha;
   };
   const kindOf = (args) => {
+    if (args[0] === 'issue') return `issue-${args[1]}`;
+    if (args[0] === 'label') return 'ensure';
     const url = args.find((a) => /^repos\//.test(a)) || '';
     const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET';
     if (/\/issues\?/.test(url)) return 'list';
@@ -91,6 +100,22 @@ function makeTracker(init = {}) {
     commitread: (args) => {
       const sha = args.find((a) => /\/git\/commits\//.test(a)).split('/git/commits/')[1];
       return t.commits[sha] ? res(commitJson(sha, t.commits[sha])) : http(404, 'Not Found');
+    },
+    ensure: () => { t.ensured++; return res(''); },
+    'issue-view': (args) => {
+      const n = Number(args[2]);
+      if (t.beforeView) t.beforeView(n, t);
+      const k = t.ticket(n);
+      const want = args[args.indexOf('--json') + 1].split(',');
+      const all = { labels: k.labels.map((name) => ({ name })), assignees: k.assignees.map((login) => ({ login })), comments: k.comments.map((body) => ({ body })), state: k.state, url: `https://github.com/${REPO}/issues/${n}` };
+      return res(JSON.stringify(Object.fromEntries(want.map((f) => [f, all[f]]))));
+    },
+    'issue-comment': (args) => { t.ticket(Number(args[2])).comments.push(args[args.indexOf('--body') + 1]); return res(''); },
+    'issue-edit': (args) => {
+      const k = t.ticket(Number(args[2]));
+      if (args.includes('--add-label')) k.labels.push(args[args.indexOf('--add-label') + 1]);
+      if (args.includes('--remove-assignee')) k.assignees = [];
+      return res('');
     },
     delete: (args) => {
       const ref = args.find((a) => /\/git\/refs\//.test(a)).split('/git/')[1];
@@ -486,6 +511,151 @@ for (const mode of ['delete ok', 'delete 422']) {
   const t = lockedTracker({ issues: [SUCC()] });
   const r = run(t, release('--dropped', '40'));
   ok('the dropped ticket is left out of both listings: released', r.json.status === 'released');
+}
+
+// --- check --flag ------------------------------------------------------------------
+const flag = (...extra) => [...check(), '--flag', ...extra];
+const NY = 'trailhead:needs-you';
+const url = (n) => `https://github.com/${REPO}/issues/${n}`;
+const pointer = (n) => `Duplicate revisit tracked in: ${url(n)}`;
+const issueWrites = (t) => t.calls.filter((c) => /^issue (comment|edit)|^label create/.test(c));
+const dup = (...extra) => makeTracker({ issues: [issue(9, 'Revisits: #5'), issue(12, 'Revisits: #5'), ...extra] });
+
+// both open: comment and label on each, the claim kept, the same text on both
+{
+  const t = dup();
+  const r = run(t, flag());
+  ok('both open: duplicate, exit 0, both flagged', r.code === 0 && r.json.status === 'duplicate' && r.json.flagFailed.length === 0 && r.json.flagged.length === 2);
+  ok('both open: each carries the needs-you mark, comment and label', r.json.flagged.every((f) => f.state === 'open' && f.mark === 'needs-you' && f.comment === 'posted' && f.label === 'added'));
+  ok('both open: label and one comment on each ticket', [9, 12].every((n) => t.ticket(n).labels.includes(NY) && t.ticket(n).comments.length === 1));
+  ok('both open: the claim is kept on both', [9, 12].every((n) => t.ticket(n).assignees.length === 1) && !t.calls.some((c) => /--remove-assignee/.test(c)));
+  ok('both open: the same text on both, naming the keep', t.ticket(9).comments[0] === t.ticket(12).comments[0] && /^NEEDS YOU\n\n/.test(t.ticket(9).comments[0]) && /#9, #12/.test(t.ticket(9).comments[0]) && /keep: #9/.test(t.ticket(9).comments[0]));
+  ok('both open: the text names no resolved ticket and is not a Revisits line', !/resolved/.test(t.ticket(9).comments[0]) && !/^Revisits:/m.test(t.ticket(9).comments[0]));
+  ok('both open: no pointer line is written', !t.ticket(9).comments.concat(t.ticket(12).comments).some((c) => /tracked in/.test(c)));
+  ok('both open: keep is the lowest number', r.json.keep === 9);
+}
+// the other session runs the same check: nothing new, same keep
+{
+  const t = dup();
+  const a = run(t, flag());
+  const before = JSON.stringify([t.ticket(9), t.ticket(12)]);
+  const b = run(t, flag());
+  ok('a second session posts nothing new', JSON.stringify([t.ticket(9), t.ticket(12)]) === before);
+  ok('a second session reports present and the same keep', b.code === 0 && b.json.flagged.every((f) => f.comment === 'present' && f.label === 'present') && b.json.keep === a.json.keep);
+}
+// plain check never writes
+{
+  const t = dup();
+  const r = run(t, check());
+  ok('check without --flag writes nothing on a duplicate', r.json.status === 'duplicate' && !('flagged' in r.json) && issueWrites(t).length === 0);
+}
+// one open, one closed: action on the open one, the pointer on the closed one
+{
+  const t = makeTracker({ issues: [closed(9, 'Revisits: #5'), issue(12, 'Revisits: #5')] });
+  const r = run(t, flag());
+  ok('one open one closed: duplicate, exit 0', r.code === 0 && r.json.status === 'duplicate' && r.json.flagFailed.length === 0);
+  const byN = Object.fromEntries(r.json.flagged.map((f) => [f.number, f]));
+  ok('the open ticket carries the needs-you mark', byN[12].mark === 'needs-you' && byN[12].state === 'open' && t.ticket(12).labels.includes(NY));
+  ok('the closed ticket gets the pointer, no label', byN[9].mark === 'pointer' && byN[9].state === 'closed' && byN[9].comment === 'posted' && byN[9].label === 'none' && t.ticket(9).labels.length === 0);
+  ok('the only write to the closed ticket is the pointer line, to the open ticket', t.ticket(9).comments.length === 1 && t.ticket(9).comments[0] === pointer(12));
+  ok('the closed ticket never sees a NEEDS YOU, label or edit', !t.calls.some((c) => /^issue (comment|edit) 9 /.test(c) && !/--body Duplicate revisit tracked in: /.test(c)));
+  ok('the closed ticket is written after the open one carries the label', t.calls.findIndex((c) => /^issue comment 9 /.test(c)) > t.calls.findIndex((c) => /^issue edit 12 --add-label/.test(c)));
+  ok('the needs-you text names the resolved ticket', /Already resolved: #9\./.test(t.ticket(12).comments[0]) && /keep: #9/.test(t.ticket(12).comments[0]));
+  const again = run(t, flag());
+  ok('a repeat posts no second pointer', again.code === 0 && t.ticket(9).comments.length === 1 && again.json.flagged.find((f) => f.number === 9).comment === 'present');
+}
+// several successors: the pointer leads to the lowest open one
+{
+  const t = makeTracker({ issues: [closed(7, 'Revisits: #5'), issue(12, 'Revisits: #5'), issue(15, 'Revisits: #5')] });
+  run(t, flag());
+  ok('the pointer names the lowest open successor', t.ticket(7).comments[0] === pointer(12) && t.ticket(15).labels.includes(NY));
+}
+// both closed
+{
+  const t = makeTracker({ issues: [closed(9, 'Revisits: #5'), closed(12, 'Revisits: #5')] });
+  const r = run(t, flag());
+  ok('both closed, no ticket given: duplicate-closed, nothing written', r.code === 0 && r.json.status === 'duplicate-closed' && !('flagged' in r.json) && t.calls.length === 1);
+  t.issues.push(issue(30, 'Follows up: #9 #12'));
+  const r2 = run(t, flag('--tracked-in', '30'));
+  ok('both closed with an open --tracked-in ticket: the pointer on each', r2.code === 0 && r2.json.status === 'duplicate-closed' && r2.json.flagged.length === 2 && r2.json.flagged.every((f) => f.mark === 'pointer' && f.comment === 'posted'));
+  ok('the pointer names the tracked-in ticket', t.ticket(9).comments[0] === pointer(30) && t.ticket(12).comments[0] === pointer(30));
+  ok('the tracked-in ticket itself gets no write', t.ticket(30).comments.length === 0 && t.ticket(30).labels.length === 0 && !t.calls.some((c) => /^issue (comment|edit) 30 /.test(c)));
+  const r3 = run(t, flag('--tracked-in', '30'));
+  ok('a repeat posts nothing new', r3.code === 0 && t.ticket(9).comments.length === 1 && t.ticket(12).comments.length === 1 && r3.json.flagged.every((f) => f.comment === 'present'));
+}
+{
+  const t = makeTracker({ issues: [closed(9, 'Revisits: #5'), closed(12, 'Revisits: #5'), closed(30, 'x')] });
+  const r = run(t, flag('--tracked-in', '30'));
+  ok('a closed --tracked-in ticket is an error, nothing written', r.code === 1 && r.json.status === 'error' && /not open/.test(r.json.reason) && issueWrites(t).length === 0);
+  const t2 = makeTracker({ issues: [closed(9, 'Revisits: #5'), closed(12, 'Revisits: #5')] });
+  t2.override['issue-view'] = () => res('', 1, 'gh: Could not resolve to an issue');
+  const r2 = run(t2, flag('--tracked-in', '31'));
+  ok('an unreadable --tracked-in ticket is an error, nothing written', r2.code === 1 && r2.json.status === 'error' && issueWrites(t2).length === 0);
+}
+{
+  const t = dup();
+  t.issues.push(issue(30, 'x'));
+  const r = run(t, flag('--tracked-in', '30'));
+  ok('--tracked-in is ignored when a successor is open', r.json.status === 'duplicate' && !t.calls.some((c) => /issue view 30/.test(c)));
+}
+// no duplicate: nothing to flag
+for (const [name, issues] of [['none', []], ['single', [issue(9, 'Revisits: #5')]]]) {
+  const t = makeTracker({ issues });
+  const r = run(t, flag());
+  ok(`${name} with --flag writes nothing`, r.code === 0 && r.json.status === name && !('flagged' in r.json) && t.calls.length === 1);
+}
+// a ticket that changes state between the listing and the write
+{
+  const t = dup();
+  t.beforeView = (n, tr) => { if (n === 9) tr.ticket(9).state = 'CLOSED'; };
+  const r = run(t, flag());
+  ok('an open successor that closed meanwhile is flagFailed, exit 1', r.code === 1 && r.json.flagFailed.length === 1 && r.json.flagFailed[0].number === 9 && /state changed, run check again/.test(r.json.flagFailed[0].reason));
+  ok('nothing is written on the ticket that closed', t.ticket(9).comments.length === 0 && t.ticket(9).labels.length === 0);
+  ok('the other ticket is still flagged', r.json.flagged.length === 1 && r.json.flagged[0].number === 12 && t.ticket(12).labels.includes(NY));
+}
+{
+  const t = makeTracker({ issues: [closed(9, 'Revisits: #5'), issue(12, 'Revisits: #5')] });
+  t.beforeView = (n, tr) => { if (n === 9) tr.ticket(9).state = 'OPEN'; };
+  const r = run(t, flag());
+  ok('a closed successor that reopened meanwhile gets no pointer', r.code === 1 && /state changed/.test(r.json.flagFailed[0].reason) && t.ticket(9).comments.length === 0);
+}
+{
+  const t = makeTracker({ issues: [closed(9, 'Revisits: #5'), issue(12, 'Revisits: #5')] });
+  t.beforeView = (n, tr) => { if (n === 12) tr.ticket(12).state = 'CLOSED'; };
+  const r = run(t, flag());
+  ok('the open ticket closing before the mark: no pointer is written anywhere', r.code === 1 && r.json.flagFailed.length === 2 && t.ticket(9).comments.length === 0 && t.ticket(12).comments.length === 0);
+  ok('the skipped pointer says why', /pointer not written/.test(r.json.flagFailed.find((f) => f.number === 9).reason));
+}
+// one ticket failing is reported, not hidden
+{
+  const t = dup();
+  t.override['issue-comment'] = (n, args) => (args[2] === '12' ? res('', 1, 'gh: HTTP 500') : undefined);
+  const r = run(t, flag());
+  ok('one ticket failing: the other is flagged, the failure named, exit 1', r.code === 1 && r.json.flagged.length === 1 && r.json.flagged[0].number === 9 && r.json.flagFailed.length === 1 && r.json.flagFailed[0].number === 12 && r.json.flagFailed[0].reason.length > 0);
+  ok('the failed ticket carries no label', !t.ticket(12).labels.includes(NY));
+}
+{
+  const t = makeTracker({ issues: [closed(9, 'Revisits: #5'), issue(12, 'Revisits: #5')] });
+  t.override['issue-comment'] = (n, args) => (args[2] === '12' ? res('', 1, 'gh: HTTP 500') : undefined);
+  const r = run(t, flag());
+  ok('a pointer is never written when the open ticket failed', r.code === 1 && t.ticket(9).comments.length === 0 && r.json.flagFailed.some((f) => f.number === 9));
+  const t2 = makeTracker({ issues: [closed(9, 'Revisits: #5'), issue(12, 'Revisits: #5')] });
+  t2.override['issue-comment'] = (n, args) => (args[2] === '9' ? res('', 1, 'gh: HTTP 500') : undefined);
+  const r2 = run(t2, flag());
+  ok('a failed pointer is flagFailed, exit 1', r2.code === 1 && r2.json.flagFailed[0].number === 9 && r2.json.flagged.length === 1);
+}
+{
+  const t = dup();
+  t.failOn = 'list';
+  const r = run(t, flag());
+  ok('--flag with a failed listing is an error and writes nothing', r.code === 1 && r.json.status === 'error' && issueWrites(t).length === 0);
+}
+
+// usage (flag options)
+for (const argv of [[...check(), '--tracked-in', '30'], [...check(), '--flag', '--tracked-in', 'x'], [...check(), '--flag', '--tracked-in'], ['acquire', '--decision', '5', '--repo', REPO, '--flag']]) {
+  const t = makeTracker();
+  const r = run(t, argv);
+  ok(`usage error exit 2: ${argv.join(' ')}`, r.code === 2 && t.calls.length === 0 && r.errOut.length > 0);
 }
 
 // --- usage (acquire, release) ----------------------------------------------------
