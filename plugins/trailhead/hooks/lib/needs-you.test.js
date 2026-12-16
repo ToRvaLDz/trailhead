@@ -23,7 +23,7 @@ const fakeGuard = { scan: (text) => (/ghp_[A-Za-z0-9]{20,}/.test(text) ? 'github
 // One issue: labels [names], assignees [logins], comments [bodies]. failOn names the
 // gh step that fails: ensure | view | comment | unassign | label | remove.
 function makeTracker(init = {}) {
-  const t = { labels: init.labels || [], assignees: init.assignees || [], comments: init.comments || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], ensured: false };
+  const t = { labels: init.labels || [], assignees: init.assignees || [], comments: init.comments || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], ensured: false, state: init.state || 'OPEN' };
   const res = (stdout, status = 0) => ({ status, stdout, stderr: status ? 'forced failure' : '' });
   const step = (name, fn) => (t.failOn === name ? res('', 1) : fn());
   t.gh = (args) => {
@@ -35,6 +35,7 @@ function makeTracker(init = {}) {
         labels: t.labels.map((name) => ({ name })),
         assignees: t.assignees.map((login) => ({ login })),
         comments: t.comments.map((body) => ({ body })),
+        state: t.state,
       }))));
     }
     if (a === 'issue' && b === 'comment') return step('comment', () => { t.comments.push(args[args.indexOf('--body') + 1]); return res(''); });
@@ -93,6 +94,29 @@ const idx = (t, re) => t.calls.findIndex((c) => re.test(c));
   ok('only the latest NEEDS YOU comment is compared', r3.json.commented === true);
   const t2 = makeTracker({ comments: ['NEEDS YOUR attention\n\nx', 'unrelated'] });
   ok('a non NEEDS YOU comment does not dedup', run(t2, park('x')).json.commented === true);
+}
+
+// --- park --keep-claim (#439) ---------------------------------------------------
+{
+  const keep = (reason = 'Duplicate revisit') => [...park(reason), '--keep-claim'];
+  const t = makeTracker({ assignees: ['me'] });
+  const r = run(t, keep());
+  ok('keep-claim on an open ticket comments and labels', r.code === 0 && r.json.status === 'ok' && r.json.commented === true && r.json.labelled === true);
+  ok('keep-claim leaves the assignee alone', r.json.unassigned === false && t.assignees.length === 1 && !t.calls.some((c) => /--remove-assignee/.test(c)));
+  ok('keep-claim reads the state', /^issue view 7 --json labels,assignees,comments,state/.test(t.calls[idx(t, /^issue view/)]));
+  ok('keep-claim reads the state before any write', idx(t, /^issue view/) < idx(t, /^(label|issue comment|issue edit)/));
+  const before = t.comments.length;
+  const r2 = run(t, keep());
+  ok('keep-claim repeat posts no second comment', r2.code === 0 && r2.json.commented === false && t.comments.length === before && r2.json.labelled === false);
+  const tc = makeTracker({ assignees: ['me'], state: 'CLOSED' });
+  const rc = run(tc, keep());
+  ok('keep-claim on a closed ticket says so, exit 0', rc.code === 0 && rc.json.status === 'closed' && rc.json.issue === 7);
+  ok('keep-claim on a closed ticket writes nothing', tc.calls.length === 1 && /^issue view/.test(tc.calls[0]) && tc.comments.length === 0 && tc.labels.length === 0);
+  const tf = makeTracker({ failOn: 'view' });
+  ok('keep-claim with a failed read writes nothing', run(tf, keep()).code === 1 && tf.calls.length === 1);
+  const tp = makeTracker({ assignees: ['me'], state: 'CLOSED' });
+  ok('plain park does not read the state', (run(tp, park()), !tp.calls.some((c) => /state/.test(c))));
+  ok('--keep-claim is for park only', run(makeTracker(), [...clear, '--keep-claim']).code === 2);
 }
 
 // --- park: guards and failures --------------------------------------------------

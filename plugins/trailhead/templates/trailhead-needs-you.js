@@ -5,7 +5,7 @@
 // the mark when a human takes the ticket back. #282.
 //
 // CLI:
-//   node trailhead-needs-you.js park  --issue <n> --reason <text> --repo <owner/name>
+//   node trailhead-needs-you.js park  --issue <n> --reason <text> --repo <owner/name> [--keep-claim]
 //   node trailhead-needs-you.js clear --issue <n> --repo <owner/name>
 //   node trailhead-needs-you.js sweep --repo <owner/name>
 //
@@ -21,6 +21,10 @@
 //      a very long thread the worst case is one duplicate comment, never a missing one;
 //   5. unassign `@me` when the ticket is assigned;
 //   6. add the label last.
+// park --keep-claim (#439): for a mark that must not strip a claim, e.g. a duplicate
+//   revisit flagged from one of two sessions sharing an account. Step 5 is skipped, and
+//   the ticket's state is read before anything is written: a closed ticket gets no
+//   comment and no label (`{"status":"closed","issue":n}`, exit 0).
 // clear: when the ticket carries the label, remove it; otherwise a no-op.
 // sweep: remove the label from every CLOSED issue that still carries it, however it was
 //   closed (a Resolve, a hand close, the web UI): a closed ticket never waits on the human.
@@ -89,11 +93,12 @@ function secretProblem(text, guard) {
 function parseArgs(argv) {
   const cmd = argv[0];
   if (!['park', 'clear', 'sweep'].includes(cmd)) return { error: `usage: expected park, clear or sweep, got: ${cmd === undefined ? '(nothing)' : cmd}` };
-  const allowed = { park: ['--issue', '--reason', '--repo'], clear: ['--issue', '--repo'], sweep: ['--repo'] }[cmd];
-  const o = { cmd, issue: null, reason: null, repo: null };
+  const allowed = { park: ['--issue', '--reason', '--repo', '--keep-claim'], clear: ['--issue', '--repo'], sweep: ['--repo'] }[cmd];
+  const o = { cmd, issue: null, reason: null, repo: null, keepClaim: false };
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
     if (!allowed.includes(flag)) return { error: `usage: unknown argument: ${flag}` };
+    if (flag === '--keep-claim') { o.keepClaim = true; continue; }
     i++;
     if (i >= argv.length) return { error: `usage: ${flag} requires a value` };
     const v = argv[i];
@@ -117,7 +122,8 @@ function parseArgs(argv) {
 
 // { labels:[names], assignees:[logins], comments:[bodies] } or { error }.
 function readIssue(run, o) {
-  const r = run(['issue', 'view', String(o.issue), '--json', 'labels,assignees,comments', '-R', o.repo]);
+  const fields = o.keepClaim ? 'labels,assignees,comments,state' : 'labels,assignees,comments';
+  const r = run(['issue', 'view', String(o.issue), '--json', fields, '-R', o.repo]);
   if (r.status !== 0) return { error: `gh issue view failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
   let j;
   try { j = JSON.parse(r.stdout); } catch { return { error: 'gh issue view returned unparseable JSON' }; }
@@ -127,6 +133,7 @@ function readIssue(run, o) {
     labels: list(j.labels).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean),
     assignees: list(j.assignees).map((a) => (typeof a === 'string' ? a : a && a.login)).filter(Boolean),
     comments: list(j.comments).map((c) => (typeof c === 'string' ? c : String((c && c.body) || ''))),
+    state: String(j.state || '').toUpperCase(),
   };
 }
 
@@ -190,11 +197,21 @@ function main(argv, { gh, guard, stdout, stderr } = {}) {
   const problem = secretProblem(o.reason, guard === undefined ? loadGuard() : guard);
   if (problem) return fail(problem);
 
+  // keep-claim reads the state first, so a closed ticket sees no write at all.
+  let cur = null;
+  if (o.keepClaim) {
+    cur = readIssue(run, o);
+    if (cur.error) return fail(cur.error);
+    if (cur.state !== 'OPEN') { emit({ status: 'closed', issue: o.issue }); return 0; }
+  }
+
   const ensure = run(['label', 'create', LABEL, '--color', LABEL_COLOR, '--description', LABEL_DESC, '--force', ...R]);
   if (ensure.status !== 0) return fail(`gh label create failed: ${firstLine(ensure.stderr) || 'exit ' + ensure.status}`);
 
-  const cur = readIssue(run, o);
-  if (cur.error) return fail(cur.error);
+  if (!o.keepClaim) {
+    cur = readIssue(run, o);
+    if (cur.error) return fail(cur.error);
+  }
 
   let commented = false;
   if (!alreadyCommented(cur.comments, o.reason)) {
@@ -204,7 +221,7 @@ function main(argv, { gh, guard, stdout, stderr } = {}) {
   }
 
   let unassigned = false;
-  if (cur.assignees.length) {
+  if (cur.assignees.length && !o.keepClaim) {
     const u = run(['issue', 'edit', n, '--remove-assignee', '@me', ...R]);
     if (u.status !== 0) return fail(`gh issue edit (unassign) failed: ${firstLine(u.stderr) || 'exit ' + u.status}`);
     unassigned = true;
