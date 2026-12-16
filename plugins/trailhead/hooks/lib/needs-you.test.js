@@ -63,6 +63,7 @@ function makeTracker(init = {}) {
     if (a === 'api') return api(args);
     if (a === 'label' && b === 'create') return step('ensure', () => { t.ensured = true; return res(''); });
     if (a === 'issue' && b === 'view') {
+      if (t.onView) t.onView(t);
       return step('view', () => (t.badJson ? res('not json') : res(JSON.stringify({
         labels: t.labels.map((name) => ({ name })),
         assignees: t.assignees.map((login) => ({ login })),
@@ -106,7 +107,7 @@ const idx = (t, re) => t.calls.findIndex((c) => re.test(c));
   const iC = idx(t, /^issue comment 7/);
   const iU = idx(t, /--remove-assignee @me/);
   const iL = idx(t, /--add-label trailhead:needs-you/);
-  ok('call order: ensure, view, comment, unassign, label', iE >= 0 && iE < iV && iV < iC && iC < iU && iU < iL);
+  ok('call order: view, ensure, comment, unassign, label', iV >= 0 && iV < iE && iE < iC && iC < iU && iU < iL);
   ok('label ensured with the color and description', t.calls[iE].includes('--color D93F0B') && t.calls[iE].includes('--description'));
   ok('-R passed on every gh issue and label call', t.calls.filter((c) => !/^api /.test(c)).every((c) => c.includes('-R o/r')));
   ok('final state: unassigned and labelled', t.assignees.length === 0 && t.labels.includes('trailhead:needs-you'));
@@ -161,11 +162,11 @@ const idx = (t, re) => t.calls.findIndex((c) => re.test(c));
   const r2 = run(t2, park(), { guard: null });
   ok('a missing guard fails closed', r2.code === 1 && r2.json.status === 'error' && t2.calls.length === 0);
 }
-for (const [failOn, later] of [['ensure', ['view', 'comment', 'unassign', 'label']], ['view', ['comment', 'unassign', 'label']], ['comment', ['unassign', 'label']], ['unassign', ['label']], ['label', []]]) {
+for (const [failOn, later] of [['view', ['ensure', 'comment', 'unassign', 'label']], ['ensure', ['comment', 'unassign', 'label']], ['comment', ['unassign', 'label']], ['unassign', ['label']], ['label', []]]) {
   const t = makeTracker({ assignees: ['me'], failOn });
   const r = run(t, park());
   ok(`failing ${failOn} is status error, exit 1`, r.code === 1 && r.json.status === 'error' && r.json.reason.length > 0);
-  ok(`after ${failOn} fails, later steps do not run`, later.every((s) => !t.calls.some((c) => ({ view: /issue view/, comment: /issue comment/, unassign: /--remove-assignee/, label: /--add-label/ })[s].test(c))));
+  ok(`after ${failOn} fails, later steps do not run`, later.every((s) => !t.calls.some((c) => ({ view: /issue view/, ensure: /label create/, comment: /issue comment/, unassign: /--remove-assignee/, label: /--add-label/ })[s].test(c))));
 }
 {
   const t = makeTracker({ assignees: ['me'], failOn: 'unassign' });
@@ -245,7 +246,7 @@ const sweep = ['sweep', '--repo', 'o/r'];
   const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: OTHER }] });
   const r = run(t, park());
   ok('a lock held by another session answers held, exit 0', r.code === 0 && JSON.stringify(r.json) === JSON.stringify({ status: 'held', issue: 7, lock: SHA_A, holder: OTHER, since: '2026-12-15T18:37:21Z' }));
-  ok('held writes nothing: no label, comment, unassign or delete', t.calls.every((c) => /^api repos\/o\/r\/git\/(ref|commits)\//.test(c)));
+  ok('held writes nothing: no label, comment, unassign or delete (the issue read is not a write)', t.calls.every((c) => /^(api repos\/o\/r\/git\/(ref|commits)\/|issue view )/.test(c)));
   ok('held leaves the assignee and the labels', t.assignees.length === 1 && t.labels.length === 0 && t.comments.length === 0);
 }
 {
@@ -265,6 +266,18 @@ const sweep = ['sweep', '--repo', 'o/r'];
   ok('release never uses DELETE or push', t.calls.every((c) => !/DELETE/.test(c) && !/push/.test(c)));
 }
 {
+  // W1: the lock check runs after the issue is read, right before the first write.
+  const t = makeTracker({ assignees: ['me'] });
+  run(t, park());
+  ok('order: issue read, lock check, label ensure, comment', idx(t, /^issue view/) < idx(t, /^api repos\/o\/r\/git\/ref\/trailhead\/claims\/7/) && idx(t, /^api repos\/o\/r\/git\/ref\/trailhead\/claims\/7/) < idx(t, /^label create/) && idx(t, /^label create/) < idx(t, /^issue comment/));
+  // Another session takes the lock while the issue is being read: held, no write at all.
+  const t2 = makeTracker({ assignees: ['me'] });
+  t2.onView = (x) => { x.locks = [{ sha: SHA_A, holder: OTHER }]; };
+  const r2 = run(t2, park());
+  ok('a lock taken while the issue is read answers held', r2.code === 0 && r2.json.status === 'held' && r2.json.holder === OTHER);
+  ok('... with no write, the repo label included', !t2.ensured && t2.comments.length === 0 && t2.assignees.length === 1 && t2.calls.every((c) => !/^(label |issue (comment|edit))/.test(c)));
+}
+{
   // The lock changed hands between the check and the release: not-yours skips the rest.
   const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: ME }, { sha: SHA_B, holder: OTHER }] });
   const r = run(t, park());
@@ -274,7 +287,7 @@ const sweep = ['sweep', '--repo', 'o/r'];
 {
   const t = makeTracker({ assignees: ['me'], failOn: 'lock' });
   const r = run(t, park());
-  ok('a failed lock read is a park error, nothing written', r.code === 1 && r.json.status === 'error' && /lock/.test(r.json.reason) && t.calls.every((c) => /^api /.test(c)));
+  ok('a failed lock read is a park error, nothing written', r.code === 1 && r.json.status === 'error' && /lock/.test(r.json.reason) && t.calls.every((c) => /^(api |issue view )/.test(c)));
   const t2 = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: ME }, { sha: SHA_B, holder: null }] });
   const r2 = run(t2, park());
   ok('a release error is a park error and keeps the assignee', r2.code === 1 && r2.json.status === 'error' && t2.assignees.length === 1 && !t2.labels.includes('trailhead:needs-you'));

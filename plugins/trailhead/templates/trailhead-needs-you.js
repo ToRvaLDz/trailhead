@@ -13,10 +13,11 @@
 // never set on a ticket still claimed by the run):
 //   1. secret-scan the reason with the shipped secret-guard (fail closed: nothing is
 //      written when the guard is missing or hits);
-//   1b. (#441) check the claim lock (trailhead-claim-lock.js). Held by another session:
-//      nothing is written and the answer is `held` (below). A failed read is an error;
-//   2. ensure the repo label `trailhead:needs-you` (`gh label create --force`);
-//   3. read the ticket's labels, assignees and comments;
+//   2. read the ticket's labels, assignees and comments (a read, no write);
+//   2b. (#441) check the claim lock (trailhead-claim-lock.js). Held by another session:
+//      nothing is written (the repo label included) and the answer is `held` (below). A
+//      failed read is an error;
+//   3. ensure the repo label `trailhead:needs-you` (`gh label create --force`);
 //   4. post a comment whose first line is exactly `NEEDS YOU`, a blank line, then the
 //      reason, unless the latest comment with that first line carries the same reason
 //      (whitespace-normalised). Limit: dedup only sees the comments `gh` returns, so on
@@ -24,6 +25,9 @@
 //   5. release our claim lock, then unassign `@me` when the ticket is assigned. A release
 //      that finds another holder (it changed hands meanwhile) skips the unassign and the
 //      label and answers `held`; a release error is a park error;
+//      Remaining window: another session that takes the lock between the check (2b) and
+//      the comment (4) still gets one NEEDS YOU comment (and the repo label); the release
+//      then refuses to unassign or label, so its assignee and ticket labels stay;
 //   6. add the label last.
 // --session names the holder when the environment carries no session id (the `anon:`
 //   id a claim printed). Without it the id is read from CLAUDE_CODE_SESSION_ID and
@@ -211,7 +215,15 @@ function main(argv, { gh, guard, stdout, stderr, env } = {}) {
   const problem = secretProblem(o.reason, guard === undefined ? loadGuard() : guard);
   if (problem) return fail(problem);
 
-  // The claim lock: another session's ticket is left alone, before any write.
+  // Read first (no write), then the claim lock, then the first write: another session's
+  // ticket sees no write at all, the repo label included. A session that takes the lock
+  // after this check still gets the comment (the release then refuses the unassign and the
+  // label, and answers held).
+  const cur = readIssue(run, o);
+  if (cur.error) return fail(cur.error);
+  // keep-claim: a closed ticket gets no comment and no label.
+  if (o.keepClaim && cur.state !== 'OPEN') { emit({ status: 'closed', issue: o.issue }); return 0; }
+
   const session = o.keepClaim ? null : claimLock.identity(env || process.env, o.session).id;
   const held = (l) => { emit({ status: 'held', issue: o.issue, lock: l.lock ?? null, holder: l.holder ?? null, since: l.since ?? null }); return 0; };
   if (!o.keepClaim) {
@@ -220,21 +232,8 @@ function main(argv, { gh, guard, stdout, stderr, env } = {}) {
     if (lock.status === 'held') return held(lock);
   }
 
-  // keep-claim reads the state first, so a closed ticket sees no write at all.
-  let cur = null;
-  if (o.keepClaim) {
-    cur = readIssue(run, o);
-    if (cur.error) return fail(cur.error);
-    if (cur.state !== 'OPEN') { emit({ status: 'closed', issue: o.issue }); return 0; }
-  }
-
   const ensure = run(['label', 'create', LABEL, '--color', LABEL_COLOR, '--description', LABEL_DESC, '--force', ...R]);
   if (ensure.status !== 0) return fail(`gh label create failed: ${firstLine(ensure.stderr) || 'exit ' + ensure.status}`);
-
-  if (!o.keepClaim) {
-    cur = readIssue(run, o);
-    if (cur.error) return fail(cur.error);
-  }
 
   let commented = false;
   if (!alreadyCommented(cur.comments, o.reason)) {
