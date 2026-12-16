@@ -49,7 +49,7 @@ function commitTokens(text) {
     i++;
   }
   if (i >= toks.length || unq(toks[i]) !== 'commit') return null;
-  return dropSubshellClose(toks.slice(i + 1));
+  return toks.slice(i + 1);
 }
 
 // `flock [options] <lock> <command...>` or `flock [options] <lock> -c '<command line>'`.
@@ -60,12 +60,12 @@ const FLOCK_VALUE_LONG = new Set(['--timeout', '--wait', '--conflict-exit-code',
 
 function flockOption(tok) {
   if (tok.startsWith('--')) {
-    if (tok === '--command') return { width: 1, command: true };
+    if (tok === '--command') return { bad: true };
     const eq = tok.indexOf('=');
     return { width: eq === -1 && FLOCK_VALUE_LONG.has(tok) ? 2 : 1 };
   }
   for (let k = 1; k < tok.length; k++) {
-    if (tok[k] === 'c') return tok === '-c' ? { width: 1, command: true } : { bad: true };
+    if (tok[k] === 'c') return { bad: true };                          // -c before the lock file: not modelled
     if (FLOCK_VALUE_SHORT.includes(tok[k])) return { width: k === tok.length - 1 ? 2 : 1 };
   }
   return { width: 1 };
@@ -73,37 +73,22 @@ function flockOption(tok) {
 
 function peelFlock(toks, tokenize, unq) {
   let i = 1;
-  let command = false;
   for (; i < toks.length; i++) {
     const t = unq(toks[i]);
     if (t === '--') { i++; break; }
     if (!t.startsWith('-') || t === '-') break;
     const o = flockOption(t);
     if (o.bad) return null;
-    command = command || !!o.command;
     i += o.width - 1;
   }
   const rest = toks.slice(i + 1);                                  // past the lock-file operand
   if (i >= toks.length || !rest.length) return null;
   const opt = unq(rest[0]);
-  if (command || opt === '-c' || opt === '--command') {
-    const str = command ? rest[0] : rest[1];
-    return str === undefined ? null : tokenize(unq(str));
+  if (opt === '-c' || opt === '--command') {
+    const str = rest.length === 2 ? rest[1] : undefined;               // exactly one string
+    return str === undefined || expands(str) ? null : tokenize(unq(str));
   }
   return rest;
-}
-
-// A statement inside a subshell `( ... )` ends with the `)` that closes it: it is not part
-// of the last word. Only trailing parens that sit outside the word's own quotes go.
-function dropSubshellClose(args) {
-  if (!args.length) return args;
-  const last = args[args.length - 1];
-  const q = last[0];
-  const stripped = (q === '"' || q === "'")
-    ? (new RegExp(`^(${q}[\\s\\S]*${q})\\)+$`).exec(last) || [])[1]
-    : last.replace(/\)+$/, '');
-  if (stripped === undefined || stripped === last) return args;
-  return stripped ? [...args.slice(0, -1), stripped] : args.slice(0, -1);
 }
 
 // The tokens after `commit` of every statement (separators `&&`, `||`, `;`, `|`, `&`,
@@ -169,9 +154,24 @@ function wholeSpan(w, q) {
   return null;
 }
 
+// Does the shell expand `$(` or a backtick in this word? Only a whole single-quoted span is literal.
+function expands(w) {
+  return !(w[0] === "'" && wholeSpan(w, "'") !== null) && UNEXPANDABLE.test(w);
+}
+
+// A statement inside a subshell `( ... )` ends with the `)` that closes it: it is not part of
+// the last word. Only parens outside the word's own quotes go.
+function dropClosingParens(w) {
+  const q = w[0];
+  if (q !== '"' && q !== "'") return w.replace(/\)+$/, '');
+  const m = new RegExp(`^(${q}[\\s\\S]*${q})\\)+$`).exec(w);
+  return m ? m[1] : w;
+}
+
 // The inner text of a message word we can read statically, or null: exactly one whole
 // quoted span or one bare word (inner text passed on raw).
-function readableText(w) {
+function readableText(raw) {
+  const w = typeof raw === 'string' ? dropClosingParens(raw) : raw;
   if (typeof w !== 'string' || !w || /^\\["']/.test(w)) return null;
   if (w[0] === "'") return wholeSpan(w, "'");
   if (w[0] === '"') {
@@ -188,11 +188,13 @@ function extractMessage(args) {
   const { stripQuotes } = require('./lib/shell-scan.js');
   for (let i = 0; i < args.length; i++) {
     const t = stripQuotes(args[i]);
-    if (t === '--') return null;
+    if (t === '--' || args[i].startsWith('#')) return null;        // end of options, or a trailing comment
+    if (expands(args[i])) return null;                             // `$(..)` words are split by the tokenizer
     if (!t.startsWith('-') || t === '-') continue;                 // a pathspec or a redirection word
     const o = t.startsWith('--') ? readLong(t, args[i + 1]) : readShort(t, args[i + 1]);
     if (o.role === 'other') return null;
     if (o.role === 'message') return o.hasValue ? readableText(o.value) : null;
+    if (o.width > 1 && expands(args[i + 1] || '')) return null;
     i += o.width - 1;
   }
   return null;
