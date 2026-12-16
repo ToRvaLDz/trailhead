@@ -153,7 +153,7 @@ ok('auto: a session-held lock is the exception to a claim collision', points(col
 ok('auto: the claim in the loop takes the lock first', points(lineWith(auto, '**Take `next`** if it is auto-workable', 'auto'), 'Autonomous runs'));
 ok('auto: check before merge', points(lineWith(auto, 'trailhead-auto-merge.js merge --repo', 'auto'), 'Autonomous runs'));
 ok('auto: the budget pause releases', points(lineWith(auto, 'pauses the stuck ticket keeping its claim', 'auto'), 'Releasing'));
-const handBack = lineWith(auto, 'release every claim lock the run still holds', 'auto');
+const handBack = lineWith(auto, 'rather than relying on memory for the locks it still holds', 'auto');
 ok('auto: hand-back releases and the calls skip the env -u wrapper', points(handBack, 'Autonomous runs') && /never use the `env -u` wrapper/.test(handBack));
 ok('auto: run end names the holders and an unlocked run', points(lineWith(auto, 'Before the summary, `check` each skipped ticket', 'auto'), 'Autonomous runs'));
 
@@ -165,6 +165,14 @@ const resumeQuestion = lineWith(auto, 'whether to resume that run with its recor
 ok('auto: the resume-or-fresh question says fresh leaves crashed tickets skipped', /starting fresh leaves the crashed run's claimed tickets skipped, not resumed/.test(resumeQuestion));
 const quickBullet = line(work, '- **Same isolation setup as `work`.**', 'work');
 ok('work quick isolation bullet: lock before the assignee, stop on held', points(quickBullet, 'Claiming') && /claim lock before the assignee/.test(quickBullet));
+
+// --- park sessions, unreadable holders, hand-back -----------------------------------
+ok('releasing: park takes --session, and without it marks nothing', /It takes the same `--session <id>`[^\n]*reads the run's own lock as another holder and marks nothing/.test(releasing));
+ok('commands park: --session, the lock checked after the read and before the label, released before the unassign', /It takes `--session <id>`[^\n]*marks nothing/.test(park) && /reads the ticket, checks the claim lock[^\n]*ensures the label/.test(park) && /releases the claim lock, unassigns `@me`/.test(park));
+ok('auto: the park command shows the optional --session', /trailhead-needs-you\.js park --issue <n> --reason <text> --repo <owner\/name> \[--session <id>\]/.test(auto));
+ok('releasing: a second error with a lock means do not unassign, only one without falls back', /`error` that carries a `lock`[^|]*do not unassign[^|]*`error` without `lock` goes on/.test(releasing) && /second `error` that carries a `lock`, do not unassign[^\n]*only an `error` without `lock` falls back to unassigning/.test(releasing));
+ok('autonomous: hand-back releases every open in-scope ticket still assigned, plus slots, not from memory', /does not rely on memory[^.]*every open ticket in the run's scope still assigned to the user, plus the slot tickets/.test(autonomous) && /`absent` and `not-yours` change nothing/.test(autonomous));
+ok('auto: hand-back releases from the tracker, not memory', /run `release` on every open ticket in the run's scope still assigned to you, plus the slot tickets, rather than relying on memory/.test(handBack));
 
 for (const [name, text] of [['claim-lock.md', shared], ['teamwork.md', teamwork], ['SKILL.md', work], ['ticket-engines.md', engines], ['auto.md', auto], ['substrate.md', substrate], ['substrate-commands.md', commands]]) {
   ok(`${name}: no em-dash`, !text.includes(EM));
