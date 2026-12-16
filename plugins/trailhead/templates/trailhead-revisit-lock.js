@@ -157,10 +157,11 @@ function successorsOf(issues, decision, repo, except = []) {
 
 // --- listing ------------------------------------------------------------------
 
-// The listing is GraphQL, never the REST issues endpoint: on GitHub the REST listing lags
-// a new issue, a body edit or a close by 1 to 12 s, and that window is exactly what the
-// re-check after the write and the second listing in release exist to close. GraphQL
-// `repository.issues` shows them at once. It excludes pull requests.
+// The listing is GraphQL, never the REST issues endpoint: on GitHub the REST listing was
+// measured to show a new issue only 1 to 12 s after it was created, and that window is
+// exactly what the re-check after the write and the second listing in release exist to
+// close. GraphQL `repository.issues` showed a create, an edit and a close at once. It
+// excludes pull requests.
 const MAX_PAGES = 1000; // 1000 pages x 100 issues: far above any repo this runs on
 const QUERY = 'query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){issues(first:100,after:$after,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{number url state stateReason body labels(first:100){nodes{name}}}}}}';
 const STATES = ['OPEN', 'CLOSED'];
