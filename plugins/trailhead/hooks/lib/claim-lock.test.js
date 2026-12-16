@@ -60,7 +60,6 @@ function makeTracker(init = {}) {
     if (/\/commits\/HEAD$/.test(url)) return 'tree';
     if (method === 'POST' && /\/git\/commits$/.test(url)) return 'commit';
     if (method === 'POST' && /\/git\/refs$/.test(url)) return 'create';
-    if (method === 'PATCH' && /\/git\/refs\//.test(url)) return 'patch';
     if (args[0] === 'api' && args[1] === 'graphql') return 'graphql';
     if (url === `repos/${REPO}`) return 'repo';
     if (/\/git\/ref\//.test(url)) return 'read';
@@ -79,24 +78,16 @@ function makeTracker(init = {}) {
       return res(refJson(ref, sha));
     },
     repo: () => res('R_kgDOTEST\n'),
-    // A fast-forward is worked out from the STORED parents, as GitHub does it: a commit
-    // made without its parent is not a descendant of the tip and is refused.
-    patch: (args) => {
-      const ref = `refs/${urlOf(args).split('/git/refs/')[1]}`;
-      const sha = valueOf(args, 'sha');
-      const forced = args.includes('-F') && args[args.indexOf('-F') + 1] === 'force=true';
-      if (!t.refs[ref]) return http(422, 'Reference does not exist');
-      if (!t.commits[sha]) return http(422, 'Object does not exist');
-      if (!forced && !t.descends(sha, t.refs[ref])) return http(422, 'Reference cannot be updated');
-      t.refs[ref] = sha;
-      return res(refJson(ref, sha));
-    },
-    // updateRefs: a delete is an afterOid of all zeros, and beforeOid must be the tip.
+    // updateRefs is a compare-and-swap: beforeOid must be the tip. A delete is an afterOid
+    // of all zeros; a move needs a commit whose STORED parents include the old tip (a commit
+    // made without its parent is refused). Anything else answers the captured mismatch.
     graphql: (args) => {
       const v = (k) => valueOf(args, k);
       const mismatch = () => res(JSON.stringify({ errors: [{ message: 'Something went wrong while executing your query on 2026-12-16T12:45:20Z. Please include `F058:11603C` when reporting this issue.' }] }), 1, 'gh: Something went wrong while executing your query on 2026-12-16T12:45:20Z. Please include `F058:11603C` when reporting this issue.');
-      if (v('r') !== 'R_kgDOTEST' || v('a') !== ZERO || t.refs[v('n')] !== v('b')) return mismatch();
-      delete t.refs[v('n')];
+      const next = v('a');
+      const moves = next === ZERO || (t.commits[next] && t.commits[next].parents.includes(v('b')));
+      if (v('r') !== 'R_kgDOTEST' || t.refs[v('n')] !== v('b') || !moves) return mismatch();
+      if (next === ZERO) delete t.refs[v('n')]; else t.refs[v('n')] = next;
       return res(JSON.stringify({ data: { updateRefs: { clientMutationId: null } } }));
     },
     read: (args) => {
@@ -126,10 +117,11 @@ const A = 'claude:sess-a';
 const B = 'claude:sess-b';
 
 // Runs the CLI against the fake. `env` is always injected.
+const waits = [];
 function run(t, argv, env = ENV) {
   let out = '';
   let errOut = '';
-  const code = main(argv, { gh: t.gh, env, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { errOut += s; } } });
+  const code = main(argv, { gh: t.gh, env, wait: (ms) => { waits.push(ms); }, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { errOut += s; } } });
   let json = null;
   try { json = JSON.parse(out.trim()); } catch { /* not json */ }
   return { code, out, json, errOut };
@@ -256,64 +248,83 @@ const cmd = (name, n = 7, ...more) => [name, '--ticket', String(n), '--repo', RE
 }
 
 // --- takeover --------------------------------------------------------------------
+// A compare-and-swap through updateRefs (a PATCH with force=false is not atomic on GitHub:
+// two of eight parallel PATCHes both answered 200).
 const takeover = (lock, n = 7) => cmd('takeover', n, '--lock', lock);
-const patches = (t) => t.calls.filter((c) => /--method PATCH/.test(c));
+const mutations = (t) => t.calls.filter((c) => /^api graphql/.test(c));
+const sent = (t) => mutations(t).length;
+const MISMATCH = res(JSON.stringify({ errors: [{ message: 'Something went wrong while executing your query on 2026-12-16T12:45:20Z. Please include `F058:11603C` when reporting this issue.' }] }), 1, 'gh: Something went wrong');
+// A rival takes over the same lock: its commit has the old lock as parent.
+const rivalOf = (t, old, who = B) => {
+  const rival = t.addCommit(`claim lock: ticket 7\n\nsession ${who}\nnonce rival`, [old]);
+  t.refs[refOf(7)] = rival;
+  return rival;
+};
 {
   const t = makeTracker();
   const old = t.lockBy(7, B);
+  waits.length = 0;
   const r = run(t, takeover(old));
   ok('a stale lock is taken over', r.code === 0 && r.json.status === 'taken' && r.json.ticket === 7 && r.json.session === A);
   eq('the ref moved to the new commit', t.refs[refOf(7)], r.json.lock);
   const c = t.commits[r.json.lock];
   eq('the new commit has the old lock as its one parent', c.parents, [old]);
   ok('the new commit names the new holder', /^claim lock: ticket 7\n\nsession claude:sess-a\nnonce [0-9a-f-]{36}$/.test(c.message));
-  eq('the PATCH goes to the ref with -F force=false', patches(t), [`api --method PATCH repos/${REPO}/git/refs/trailhead/claims/7 -f sha=${r.json.lock} -F force=false`]);
+  eq('one mutation, before = the shown lock, after = our commit', sent(t), 1);
+  const m = mutations(t)[0];
+  ok('the mutation carries repo id, ref name, beforeOid and afterOid', m.includes('-f r=R_kgDOTEST') && m.includes(`-f n=${refOf(7)}`) && m.includes(`-f b=${old}`) && m.includes(`-f a=${r.json.lock}`));
   ok('the parent is sent as parents[]', t.calls.some((x) => x.includes(`-f parents[]=${old}`)));
-  ok('the PATCH is never forced', t.calls.every((x) => !/force=true/.test(x)));
-  ok('no call pushes, and none deletes', t.calls.every((x) => !/push/.test(x) && !/DELETE/.test(x)));
-  ok('the PATCH carries a timeout', t.opts.every((o) => o && o.timeout > 0));
+  ok('no call uses PATCH, force or push, none deletes', t.calls.every((x) => !/PATCH|force|push|DELETE/.test(x)));
+  ok('every lock call carries a timeout', t.opts.every((o) => o && o.timeout > 0));
+  ok('the repo id is read before the commit is made', t.calls.indexOf(`api repos/${REPO} --jq .node_id`) < t.calls.findIndex((x) => /git\/commits /.test(x) && /--method POST/.test(x)));
+  eq('a success does not wait', waits.length, 0);
   eq('the new holder now reads as mine', run(t, cmd('check')).json.status, 'mine');
 }
 {
-  // Loser: another session takes over the same lock first, between our commit and PATCH.
-  const t = makeTracker({ override: { patch: (n, args, tr) => {
-    if (n !== 1) return undefined;
-    const rival = tr.addCommit(`claim lock: ticket 7\n\nsession ${B}\nnonce rival`, [tr.refs[refOf(7)]]);
-    tr.refs[refOf(7)] = rival;
-    tr.rival = rival;
-    return undefined;
-  } } });
+  // Lost: another session swaps first, between our commit and our mutation.
+  const t = makeTracker({ override: { graphql: (n, args, tr) => { if (n === 1) tr.rival = rivalOf(tr, tr.refs[refOf(7)], B); return undefined; } } });
   const old = t.lockBy(7, 'claude:sess-old');
+  waits.length = 0;
   const r = run(t, takeover(old));
   ok('a loser is held by the winner, with its sha and holder', r.code === 0 && r.json.status === 'held' && r.json.lock === t.rival && r.json.holder === B);
   eq('the loser changed nothing', t.refs[refOf(7)], t.rival);
-  eq('the loser patched once, never again on the new tip', patches(t).length, 1);
+  eq('the loser sent one mutation, never a second on the new tip', sent(t), 1);
+  eq('a read that already shows the winner does not wait', waits.length, 0);
 }
 {
-  // Late read: the PATCH says "cannot be updated" but the read still shows the old lock.
-  const t = makeTracker({ override: { patch: () => http(422, 'Reference cannot be updated') } });
-  const old = t.lockBy(7, B);
-  const r = run(t, takeover(old));
-  ok('a late read after "cannot be updated" is still held', r.json.status === 'held' && r.json.lock === old);
-  eq('the late read changed nothing', t.refs[refOf(7)], old);
-}
-{
-  // Another failure with the old lock still there: nobody won, no lock moved.
-  const t = makeTracker({ override: { patch: () => http(500, 'Server Error') } });
-  const old = t.lockBy(7, B);
-  const r = run(t, takeover(old));
-  ok('another failure with the old lock in place is unlocked with the reason', r.code === 0 && r.json.status === 'unlocked' && /Server Error/.test(r.json.reason));
-}
-{
-  // Lost response: the PATCH lands, the answer is lost.
-  const t = makeTracker({ override: { patch: (n, args, tr) => {
-    tr.refs[refOf(7)] = args.find((a) => a.startsWith('sha=')).slice(4);
+  // Lost response: the swap lands, the answer is lost.
+  const t = makeTracker({ override: { graphql: (n, args, tr) => {
+    tr.refs[refOf(7)] = args.find((a) => a.startsWith('a=')).slice(2);
     return res('', 1, 'gh: timeout');
   } } });
   const old = t.lockBy(7, B);
   const r = run(t, takeover(old));
-  ok('a lost PATCH response is read back as taken', r.json.status === 'taken' && r.json.lock === t.refs[refOf(7)]);
-  eq('the lost response made one PATCH only', patches(t).length, 1);
+  ok('a lost response is read back as taken', r.json.status === 'taken' && r.json.lock === t.refs[refOf(7)]);
+  eq('the lost response sent one mutation only', sent(t), 1);
+}
+{
+  // Late read: the first read still shows the old lock, the second shows the winner.
+  const t = makeTracker({ override: {
+    graphql: (n, args, tr) => { tr.rival = rivalOf(tr, tr.refs[refOf(7)], B); return MISMATCH; },
+    read: (n, args, tr) => (n === 1 ? res(refJson(refOf(7), tr.oldTip)) : undefined),
+  } });
+  const old = t.lockBy(7, 'claude:sess-old');
+  t.oldTip = old;
+  waits.length = 0;
+  const r = run(t, takeover(old));
+  ok('a late read is waited out once, then held by the winner', r.json.status === 'held' && r.json.lock === t.rival && r.json.holder === B);
+  eq('it waited about 1.5 s, once', waits, [1500]);
+  eq('the late read sent no second mutation', sent(t), 1);
+}
+{
+  // The old lock twice: nothing moved, the failure is reported as unlocked.
+  const t = makeTracker({ override: { graphql: () => MISMATCH } });
+  const old = t.lockBy(7, B);
+  waits.length = 0;
+  const r = run(t, takeover(old));
+  ok('the old lock twice is unlocked with the reason', r.code === 0 && r.json.status === 'unlocked' && /Something went wrong/.test(r.json.reason));
+  eq('it waited once and sent one mutation', [waits.length, sent(t)], [1, 1]);
+  eq('the lock is untouched', t.refs[refOf(7)], old);
 }
 {
   const t = makeTracker();
@@ -324,25 +335,36 @@ const patches = (t) => t.calls.filter((c) => /--method PATCH/.test(c));
   eq('gone creates nothing', Object.keys(t.refs), []);
 }
 {
-  const t = makeTracker({ override: { patch: () => http(422, 'Reference cannot be updated'), read: (n) => (n >= 1 ? http(500, 'Server Error') : undefined) } });
-  const old = t.lockBy(7, B);
-  const r = run(t, takeover(old));
-  ok('"cannot be updated" with an unreadable ref is held, lock null', r.json.status === 'held' && r.json.lock === null);
-  const t2 = makeTracker({ override: { patch: () => http(500, 'Server Error'), read: () => http(500, 'Server Error') } });
-  const r2 = run(t2, takeover(t2.lockBy(7, B)));
-  ok('another failure with an unreadable ref is unlocked', r2.json.status === 'unlocked');
+  // The mutation was sent and the ref cannot be read: we cannot know, so fail towards not working.
+  const t = makeTracker({ override: { graphql: () => MISMATCH, read: () => http(500, 'Server Error') } });
+  const r = run(t, takeover(t.lockBy(7, B)));
+  ok('sent and unreadable is held with lock null', r.code === 0 && r.json.status === 'held' && r.json.lock === null && r.json.holder === null);
 }
 {
-  // The new commit cannot be made: the read-back still classifies.
-  const t = makeTracker({ override: { commit: () => http(500, 'Server Error') } });
+  // Nothing sent: the repo id cannot be read.
+  const t = makeTracker({ override: { repo: () => http(500, 'Server Error') } });
   const old = t.lockBy(7, B);
   const r = run(t, takeover(old));
+  ok('no repo id: unlocked with the reason, nothing sent', r.json.status === 'unlocked' && /repository id/.test(r.json.reason) && sent(t) === 0);
+  eq('no commit was made either', Object.keys(t.commits).length, 1);
+  const t2 = makeTracker({ override: { repo: () => http(500, 'Server Error') } });
+  const o2 = t2.lockBy(7, B);
+  delete t2.refs[refOf(7)];
+  eq('nothing sent and the ref gone is gone', run(t2, takeover(o2)).json.status, 'gone');
+  const t3 = makeTracker({ override: { repo: () => http(500, 'Server Error'), read: () => http(500, 'Server Error') } });
+  eq('nothing sent and unreadable is unlocked', run(t3, takeover(t3.lockBy(7, B))).json.status, 'unlocked');
+}
+{
+  // The new commit cannot be made: nothing was sent, the read-back still classifies.
+  const t = makeTracker({ override: { commit: () => http(500, 'Server Error') } });
+  const old = t.lockBy(7, B);
+  waits.length = 0;
+  const r = run(t, takeover(old));
   ok('a failed commit with the old lock in place is unlocked', r.json.status === 'unlocked' && /creating the lock commit failed/.test(r.json.reason));
-  eq('no PATCH was sent without a commit', patches(t).length, 0);
+  eq('no mutation and no wait without a commit', [sent(t), waits.length], [0, 0]);
   const t2 = makeTracker({ override: { commit: () => http(500, 'Server Error') } });
   const o2 = t2.lockBy(7, B);
-  const rival = t2.addCommit(`claim lock: ticket 7\n\nsession ${B}\nnonce r`, [o2]);
-  t2.refs[refOf(7)] = rival;
+  const rival = rivalOf(t2, o2);
   eq('a failed commit with a new holder is held', [run(t2, takeover(o2)).json.status, run(t2, takeover(o2)).json.lock], ['held', rival]);
   const t3 = makeTracker({ override: { commit: () => http(500, 'Server Error') } });
   const o3 = t3.lockBy(7, B);
@@ -350,13 +372,21 @@ const patches = (t) => t.calls.filter((c) => /--method PATCH/.test(c));
   eq('a failed commit with the ref gone is gone', run(t3, takeover(o3)).json.status, 'gone');
 }
 {
-  // Another holder now, even though our PATCH would have been refused anyway.
+  // The lock moved on before the takeover: refused by the swap, held by the new holder.
   const t = makeTracker();
   const old = t.lockBy(7, B);
-  const rival = t.addCommit(`claim lock: ticket 7\n\nsession claude:sess-c\nnonce r`, [old]);
-  t.refs[refOf(7)] = rival;
+  const rival = rivalOf(t, old, 'claude:sess-c');
   const r = run(t, takeover(old));
   ok('a lock that moved on before the takeover is held, not taken', r.json.status === 'held' && r.json.lock === rival && r.json.holder === 'claude:sess-c');
+}
+{
+  // The fake refuses a commit made without its parent: the swap needs the parent.
+  const t = makeTracker({ override: { commit: (n, args, tr) => {
+    const sha = tr.addCommit(args.find((a) => a.startsWith('message=')).slice(8), []);
+    return res(`${sha}\n`);
+  } } });
+  const old = t.lockBy(7, B);
+  ok('a commit without its parent never wins the swap', run(t, takeover(old)).json.status === 'unlocked' && t.refs[refOf(7)] === old);
 }
 {
   const t = makeTracker();

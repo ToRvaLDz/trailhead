@@ -28,10 +28,20 @@
 //   free | mine (lock) | held (lock, holder, since) | error (reason)
 //
 // takeover: the human chose to take a lock held by another session; --lock is the lock
-// that was shown. Makes a commit whose one parent is that lock, then moves the ref onto
-// it with a PATCH that is never forced (`-F force=false`): GitHub accepts only a
-// fast-forward, so a lock that changed hands meanwhile refuses it. A failure is read back
-// ONCE to classify the result; that read never feeds a second PATCH.
+// that was shown. Reads the repository id, makes a commit whose one parent is that lock,
+// then swaps the ref onto it with GraphQL updateRefs: beforeOid is the shown lock and
+// afterOid our commit, so the swap succeeds only while the ref still sits on the lock
+// that was shown (a compare-and-swap). A PATCH with force=false looks the same but is NOT
+// atomic on GitHub: with 8 parallel takeovers of one lock, two PATCHes both answered 200
+// in 2 rounds out of 40, so a caller could not trust its own exit 0. updateRefs with
+// beforeOid gave exactly one winner in 30 rounds out of 30. #441.
+// A mismatch answers the same generic "Something went wrong" as a server fault, so the
+// error text is never used: a failed swap is classified by reading the ref back, which
+// never feeds a second mutation. Our sha is taken; another sha is held; a missing ref is
+// gone; an unreadable ref is held with lock null when the mutation was sent (we cannot
+// know whether we lost, so fail towards not working) and unlocked when nothing was sent.
+// The old lock still there may be a late read: wait about 1.5 s, read once more, and only
+// if it is still the old lock answer unlocked.
 //   taken (lock) | held (lock, holder, since) | gone | unlocked (reason)
 //   gone: the old holder released first. held with lock null: the ref cannot be read.
 //
@@ -56,8 +66,9 @@ const REF_PREFIX = 'refs/trailhead/claims/';
 const POSITIVE_INT = /^[1-9]\d*$/;
 const SHA_RE = /^[0-9a-f]{40}$/i;
 const ZERO_OID = '0'.repeat(40);
+const LATE_READ_MS = 1500; // a read just after a swap can still show the old tip
 // One scalar per variable, the single update written inline: no array goes through -f.
-const DELETE_REF = 'mutation($r:ID!,$n:GitRefname!,$b:GitObjectID!,$a:GitObjectID!){updateRefs(input:{repositoryId:$r,refUpdates:[{name:$n,beforeOid:$b,afterOid:$a}]}){clientMutationId}}';
+const SWAP_REF = 'mutation($r:ID!,$n:GitRefname!,$b:GitObjectID!,$a:GitObjectID!){updateRefs(input:{repositoryId:$r,refUpdates:[{name:$n,beforeOid:$b,afterOid:$a}]}){clientMutationId}}';
 
 function defaultGh(args, opts = {}) {
   const r = spawnSync('gh', args, { encoding: 'utf8', env: gitEnv(), maxBuffer: 256 * 1024 * 1024, timeout: opts.timeout });
@@ -160,45 +171,60 @@ const pick = ({ holder, since }) => ({ holder, since });
 // The holder of a lock this call has just seen, as a held answer.
 const heldBy = (run, repo, sha) => ({ status: 'held', lock: sha, ...pick(readHolder(run, repo, sha)) });
 
-// --- takeover --------------------------------------------------------------------
+// --- the swap (shared by takeover and release) -------------------------------------
 
-const CANNOT_UPDATE = /Reference cannot be updated/i;
-
-// What the single read-back says about a takeover that did not answer success.
-// `mine` is our new commit (null when it was never made), `old` the lock we meant to
-// replace, `refused` whether the PATCH itself said "cannot be updated".
-function classify(run, repo, ticket, { mine, old, refused, reason }) {
-  const back = readRef(run, repo, refPathFor(ticket));
-  if (back.missing) return { status: 'gone' };
-  if (back.error) return refused ? { status: 'held', lock: null, holder: null, since: null } : { status: 'unlocked', reason };
-  if (mine && back.sha === mine) return { status: 'taken', lock: mine };
-  if (back.sha !== old) return heldBy(run, repo, back.sha);
-  return refused ? heldBy(run, repo, old) : { status: 'unlocked', reason };
+// { node } | { reason }: the repository's GraphQL id.
+function repoNodeId(run, repo) {
+  const id = lockCall(run, ['api', `repos/${repo}`, '--jq', '.node_id']);
+  const node = id.stdout.trim();
+  if (id.status !== 0 || !node) return { reason: `reading the repository id failed: ${id.status !== 0 ? describe(id) : 'empty answer'}` };
+  return { node };
 }
 
-function takeoverLock(run, repo, ticket, session, old) {
+// Move the ref from `before` to `after` (all zeros deletes it) only while it still sits
+// on `before`. { ok: true } on exit 0 with a non-null data.updateRefs, else { reason }:
+// the caller reads the ref back, the error text decides nothing.
+function swapRef(run, node, ticket, before, after) {
+  const r = lockCall(run, ['api', 'graphql', '-f', `query=${SWAP_REF}`, '-f', `r=${node}`, '-f', `n=${refPathFor(ticket)}`, '-f', `b=${before}`, '-f', `a=${after}`]);
+  try {
+    if (r.status === 0 && JSON.parse(r.stdout).data.updateRefs) return { ok: true };
+  } catch { /* read back by the caller */ }
+  return { reason: `moving the lock failed: ${describe(r)}` };
+}
+
+// --- takeover --------------------------------------------------------------------
+
+// Blocks the process for `ms` (the CLI is synchronous); tests inject their own.
+function defaultWait(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// What the read-back says about a takeover that did not answer success. `mine` is our new
+// commit (null when never made), `old` the lock we meant to replace, `sent` whether the
+// mutation went out, `again` false on the one re-read after the wait.
+function classify(run, repo, ticket, { mine, old, sent, reason, wait }, again = true) {
+  const back = readRef(run, repo, refPathFor(ticket));
+  if (back.missing) return { status: 'gone' };
+  if (back.error) return sent ? { status: 'held', lock: null, holder: null, since: null } : { status: 'unlocked', reason };
+  if (mine && back.sha === mine) return { status: 'taken', lock: mine };
+  if (back.sha !== old) return heldBy(run, repo, back.sha);
+  if (!sent || !again) return { status: 'unlocked', reason };
+  wait(LATE_READ_MS);
+  return classify(run, repo, ticket, { mine, old, sent, reason, wait }, false);
+}
+
+function takeoverLock(run, repo, ticket, session, old, wait = defaultWait) {
+  const base = { mine: null, old, sent: false, wait };
+  const id = repoNodeId(run, repo);
+  if (id.reason) return classify(run, repo, ticket, { ...base, reason: id.reason });
   const made = makeCommit(run, repo, lockMessage(subjectFor(ticket), session), old);
-  if (made.error) return classify(run, repo, ticket, { mine: null, old, refused: false, reason: made.error });
-  const patch = lockCall(run, ['api', '--method', 'PATCH', `repos/${repo}/git/${refPathFor(ticket)}`, '-f', `sha=${made.sha}`, '-F', 'force=false']);
-  if (patch.status === 0) return { status: 'taken', lock: made.sha };
-  const reason = `moving the lock failed: ${describe(patch)}`;
-  return classify(run, repo, ticket, { mine: made.sha, old, refused: CANNOT_UPDATE.test(describe(patch)), reason });
+  if (made.error) return classify(run, repo, ticket, { ...base, reason: made.error });
+  const swap = swapRef(run, id.node, ticket, old, made.sha);
+  if (swap.ok) return { status: 'taken', lock: made.sha };
+  return classify(run, repo, ticket, { ...base, mine: made.sha, sent: true, reason: swap.reason });
 }
 
 // --- release ---------------------------------------------------------------------
-
-// The delete itself: { ok: true }, { reason }, or { reason, nothing: true } when no delete was sent. Success is exit 0 with a non-null
-// data.updateRefs; anything else is the caller's to read back.
-function deleteOurs(run, repo, ticket, sha) {
-  const id = lockCall(run, ['api', `repos/${repo}`, '--jq', '.node_id']);
-  const node = id.stdout.trim();
-  if (id.status !== 0 || !node) return { reason: `reading the repository id failed: ${id.status !== 0 ? describe(id) : 'empty answer'}`, nothing: true };
-  const r = lockCall(run, ['api', 'graphql', '-f', `query=${DELETE_REF}`, '-f', `r=${node}`, '-f', `n=${refPathFor(ticket)}`, '-f', `b=${sha}`, '-f', `a=${ZERO_OID}`]);
-  try {
-    if (r.status === 0 && JSON.parse(r.stdout).data.updateRefs) return { ok: true };
-  } catch { /* read back below */ }
-  return { reason: `deleting the lock failed: ${describe(r)}` };
-}
 
 function releaseLock(run, repo, ticket, session) {
   const cur = readRef(run, repo, refPathFor(ticket));
@@ -207,9 +233,10 @@ function releaseLock(run, repo, ticket, session) {
   const who = readHolder(run, repo, cur.sha);
   if (who.holder === null) return { status: 'error', reason: 'the lock holder cannot be read, nothing deleted', lock: cur.sha };
   if (who.holder !== session) return { status: 'not-yours', lock: cur.sha, ...pick(who) };
-  const del = deleteOurs(run, repo, ticket, cur.sha);
+  const id = repoNodeId(run, repo);
+  if (id.reason) return { status: 'error', reason: id.reason };
+  const del = swapRef(run, id.node, ticket, cur.sha, ZERO_OID);
   if (del.ok) return { status: 'released' };
-  if (del.nothing) return { status: 'error', reason: del.reason };
   const back = readRef(run, repo, refPathFor(ticket));
   if (back.missing) return { status: 'released' };
   if (back.sha && back.sha !== cur.sha) return { ...heldBy(run, repo, back.sha), status: 'not-yours' };
@@ -221,18 +248,18 @@ function releaseLock(run, repo, ticket, session) {
 const ANSWER = {
   take: (run, o, session) => takeLock(run, o.repo, o.ticket, session),
   check: (run, o, session) => checkLock(run, o.repo, o.ticket, session),
-  takeover: (run, o, session) => takeoverLock(run, o.repo, o.ticket, session, o.lock),
+  takeover: (run, o, session, wait) => takeoverLock(run, o.repo, o.ticket, session, o.lock, wait),
   release: (run, o, session) => releaseLock(run, o.repo, o.ticket, session),
 };
 
-function main(argv, { gh, stdout, stderr, env } = {}) {
+function main(argv, { gh, stdout, stderr, env, wait } = {}) {
   const out = stdout || process.stdout;
   const err = stderr || process.stderr;
   const o = parseArgs(argv || []);
   if (o.error) { err.write(o.error + '\n'); return 2; }
   const run = gh || defaultGh;
   const session = identity(env || process.env, o.session).id;
-  const answer = ANSWER[o.cmd](run, o, session);
+  const answer = ANSWER[o.cmd](run, o, session, wait);
   out.write(JSON.stringify({ ...answer, ticket: o.ticket, session }) + '\n');
   return answer.status === 'error' ? 1 : 0;
 }
