@@ -187,7 +187,7 @@ function takeoverLock(run, repo, ticket, session, old) {
 
 // --- release ---------------------------------------------------------------------
 
-// The delete itself: { ok: true } or { reason }. Success is exit 0 with a non-null
+// The delete itself: { ok: true }, { reason }, or { reason, nothing: true } when no delete was sent. Success is exit 0 with a non-null
 // data.updateRefs; anything else is the caller's to read back.
 function deleteOurs(run, repo, ticket, sha) {
   const id = lockCall(run, ['api', `repos/${repo}`, '--jq', '.node_id']);
