@@ -39,9 +39,10 @@ for (const sub of [
   'Judge the net result',
   'gh issue view <n> --json body,comments',
   "The executor's own `deviations:` entry is not a reason",
-  'With a reason there is no finding',
+  'or that the test itself was wrong',
+  'When the reason covers the whole weakening there is no finding',
   '**Critical** when the test covered behaviour the ticket did not ask to change',
-  '**Warning** otherwise',
+  '**Warning** when the behaviour was meant to change but the test now checks less',
   'Not a new axis',
 ]) {
   ok(`review: ${sub}`, section.includes(sub));
