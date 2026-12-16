@@ -245,7 +245,7 @@ Run a chosen scope autonomously until a stop condition or exhaustion, in up to 4
 10. On a ticket that will not verify it extends past the normal fix rounds (no-progress rule, plus up to 3 extra rounds), then pauses the stuck ticket with its claim and moves on.
 11. Prints a live progress line naming the tickets in the slots. Esc or Stop interrupts safely: it writes nothing, so every in-flight ticket keeps its claim and Esc leaves the same trace as a crash. Run `/trailhead:auto` again: it writes the missing `PAUSED` checkpoint (naming workspace and branch) and resumes; in the same session it reuses the run's choices, a new session asks again.
 
-A parked ticket gets a `NEEDS YOU` comment saying what you must do, is unassigned, and carries the `trailhead:needs-you` label. It stays on your frontier and map and `/trailhead:work` still offers it, but runs skip it until you clear it (a `work` or `quick` claim clears it, or remove the label by hand).
+A parked ticket gets a `NEEDS YOU` comment saying what you must do, is unassigned, and carries the `trailhead:needs-you` label. It stays on your frontier and map and `/trailhead:work` still offers it, but runs skip it until you clear it (a `work` or `quick` claim clears it, or remove the label by hand). It also marks the open tickets of a duplicate revisit (two tickets that revisit the same decision), where the claim of whoever is working a ticket is kept.
 
 **What it writes**
 

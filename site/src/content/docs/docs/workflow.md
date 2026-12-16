@@ -80,7 +80,8 @@ A ticket whose next step needs you is parked at once and the run continues:
 - a HITL `task` whose checklist only you can do;
 - a `build` or `bug` with a required step only you can do (a store declaration, a legal review, an apply on production): the code is integrated, then the ticket is parked with the steps as a numbered checklist instead of closing;
 - a safety-rail action, a stale-base stop, a failing UAT setup, or an error while looking up the UAT follow-up;
-- a plan review whose blocking concerns survive the rounds (quoted in full).
+- a plan review whose blocking concerns survive the rounds (quoted in full);
+- a revisit of a closed decision: the run never writes a `Revisits:` line and never takes the lock on a decision, so it parks and names the decision, and it also parks when two tickets already revisit the same one.
 
 Parking leaves a `NEEDS YOU` comment saying what you must do, unassigns the run and adds the `trailhead:needs-you` label. The ticket stays on your frontier and map, and `/trailhead:work` still offers it, but runs skip it until you clear it (a `work` or `quick` claim clears it, or remove the label by hand). The map panel shows these tickets in a `Needs you` group, right after your tickets in progress.
 
