@@ -5,7 +5,7 @@ The rule every writer, recorder and dropper of a `Revisits:` line points at. Two
 The helper owns the mechanics: `node <templates>/trailhead-revisit-lock.js <acquire|check|release> --repo <owner/name> --decision <n>`. It prints one JSON line, exits 0 on an answered status, 1 on an error and 2 on a usage error. It lists the issues through GraphQL, because the REST listing was measured to show a new issue only 1 to 12 seconds after its creation, and every call goes through `gh`: never `git push`. An `error` status is never read as "no duplicate".
 
 ## Writers: acquire, then write, then check
-Before a `Revisits:` line is written (a new `decision` at creation, a line added at Diverge, the audit's Revisit proposal, a revisit opened from a violated constraint), and after the user's explicit pick, run `acquire --decision <old>`. It lists the tickets that already revisit the decision first, then takes a lock: a ref `refs/trailhead/revisits/<old>` on a commit that names the decision and the session. Go on only on `acquired`.
+Before a `Revisits:` line is written (a new `decision` at creation, a line added at Diverge, the audit's Revisit proposal, a revisit opened from a violated constraint), and after the user's explicit pick, run `acquire --decision <old>`. It lists the tickets that already revisit the decision first, then takes a lock: a ref `refs/trailhead/revisits/<old>` on a commit that names the decision and the session. Go on on `acquired`; any other status goes as its row says. The helper takes the session from the host's session variable, or from `--session <id>`: on a host with neither, a rerun of this session's own attempt reads as another holder and costs one question.
 
 | Status | Meaning | What you do |
 |---|---|---|
@@ -14,7 +14,7 @@ Before a `Revisits:` line is written (a new `decision` at creation, a line added
 | `held` | The ref belongs to another commit. Carries `lock`, `holder`, `since`, `mine`, and the successors listed again. | A successor now exists: treat it as `tracked`. None: see **A lock with no successor**. |
 | `unlocked` | Not locked: no write access, an empty repo, a server error. Carries `reason`. | An interactive session goes on with the re-check alone and says so. An autonomous run never goes on. |
 
-A listing that failed does not stop the lock: the output carries `listing: "failed"`, and the re-check after the write is the backstop.
+A listing that failed does not stop the lock: the output carries `listing: "failed"`, and the re-check after the write is the backstop. On `held`, `listing: "failed"` means the successors are unknown, not absent: run `acquire` again before asking anything.
 
 **After the write**, run `check --decision <old>`. `none` and `single` mean no duplicate. A write that left `none` did not land: look again before going on. `duplicate` and `duplicate-closed` go to **Duplicates**.
 
