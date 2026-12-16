@@ -372,13 +372,27 @@ const writes = (t) => t.calls.filter((c) => /--method (POST|DELETE|PATCH)/.test(
   const r = run(t, acquire(['--session', 'S']), noEnv);
   ok('a failed listing does not stop the lock, and says so', r.code === 0 && r.json.status === 'acquired' && r.json.listing === 'failed');
 }
-// session id: --session, then CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID, then a UUID
+// session id: --session, else the host ids (both when both are set), else an anon id
 {
   const sid = (extra, env) => run(makeTracker(), acquire(extra), { env }).json.session;
-  ok('--session wins', sid(['--session', 'flag'], { CLAUDE_CODE_SESSION_ID: 'cc', CODEX_THREAD_ID: 'cx' }) === 'flag');
-  ok('CLAUDE_CODE_SESSION_ID next', sid([], { CLAUDE_CODE_SESSION_ID: 'cc', CODEX_THREAD_ID: 'cx' }) === 'cc');
-  ok('CODEX_THREAD_ID next', sid([], { CODEX_THREAD_ID: 'cx' }) === 'cx');
-  ok('a random UUID last', /^[0-9a-f-]{36}$/.test(sid([], {})));
+  const CC = { CLAUDE_CODE_SESSION_ID: 'cc' };
+  const BOTH = { CLAUDE_CODE_SESSION_ID: 'cc', CODEX_THREAD_ID: 'cx' };
+  ok('--session wins', sid(['--session', 'flag'], BOTH) === 'flag');
+  ok('CLAUDE_CODE_SESSION_ID alone gives claude:<id>', sid([], CC) === 'claude:cc');
+  ok('CODEX_THREAD_ID alone gives codex:<id>', sid([], { CODEX_THREAD_ID: 'cx' }) === 'codex:cx');
+  ok('both set give the combined id', sid([], BOTH) === 'claude:cc+codex:cx');
+  ok('neither set gives an anon UUID', /^anon:[0-9a-f-]{36}$/.test(sid([], {})));
+  // a Codex started inside Claude Code inherits the parent's id: it is another session
+  const ask = (t, env) => run(t, acquire(), { env }).json;
+  const t1 = makeTracker();
+  ok('the parent acquires', ask(t1, CC).status === 'acquired');
+  const child = ask(t1, BOTH);
+  ok('the child sees the parent holding: not mine', child.status === 'held' && child.mine === false);
+  ok('the parent rerun is still mine', ask(t1, CC).mine === true);
+  const t2 = makeTracker();
+  ok('the child acquires', ask(t2, BOTH).status === 'acquired');
+  ok('the parent sees the child holding: not mine', ask(t2, CC).mine === false);
+  ok('the child rerun is still mine', ask(t2, BOTH).mine === true);
 }
 // held: the ref belongs to another commit
 {

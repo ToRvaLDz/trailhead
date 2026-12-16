@@ -24,6 +24,11 @@
 // the place of the open successor. Adds "flagged":[{number,state,mark,comment,label}] and
 // "flagFailed":[{number,reason}]; exit 1 when flagFailed is not empty.
 //
+// Session identity (identity() in trailhead-claim-lock.js): --session when given, else
+// `claude:<CLAUDE_CODE_SESSION_ID>`, `codex:<CODEX_THREAD_ID>`, or both joined with `+`, so a
+// Codex started inside Claude Code is another session. With neither the helper makes
+// `anon:<uuid>` and prints it as "session"; pass it back with --session on a rerun.
+//
 // acquire lists first (a valid successor means `tracked`, no lock), then takes the lock:
 // a commit with no parent and a ref refs/trailhead/revisits/<n> on it, all through the
 // API (never git push). The ref read-back decides the verdict, not the error text:
@@ -38,9 +43,9 @@
 // Exit 0 on an answered status, 1 on an error, 2 on a usage error (stderr).
 
 const { spawnSync } = require('child_process');
-const crypto = require('crypto');
 const { gitEnv } = require('./trailhead-git-env.js');
 const needsYou = require('./trailhead-needs-you.js');
+const { identity } = require('./trailhead-claim-lock.js');
 const { SHA_RE, firstLine, takeRef, readRef, dropRef, readHolder, putRef } = require('./trailhead-git-ref.js');
 
 const NEEDS_YOU_LABEL = 'trailhead:needs-you';
@@ -330,10 +335,6 @@ const refPathFor = (decision) => `${REF_PREFIX}${decision}`;
 
 // --- acquire ------------------------------------------------------------------
 
-function sessionId(o, env) {
-  return o.session || env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID || crypto.randomUUID();
-}
-
 // { successors, listing: 'ok' } or { successors: [], listing: 'failed', reason }.
 function listSuccessors(run, o, except = []) {
   const listed = listIssues(run, o.repo);
@@ -345,7 +346,7 @@ function acquire(run, o, emit, env) {
   const base = { decision: o.decision };
   const first = listSuccessors(run, o);
   if (first.successors.length) { emit({ status: 'tracked', ...base, successors: first.successors, listing: 'ok' }); return 0; }
-  const session = sessionId(o, env);
+  const session = identity(env, o.session).id;
   const got = takeRef(run, o.repo, refPathFor(o.decision), `revisit lock: decision ${o.decision}`, session);
   if (got.status === 'acquired') emit({ status: 'acquired', ...base, lock: got.sha, session, listing: first.listing });
   else if (got.status === 'unlocked') emit({ status: 'unlocked', ...base, reason: got.reason, listing: first.listing });
