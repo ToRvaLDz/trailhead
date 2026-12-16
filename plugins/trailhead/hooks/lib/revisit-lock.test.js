@@ -10,6 +10,7 @@ const { spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 
 const scriptPath = path.resolve(__dirname, '..', '..', 'templates', 'trailhead-revisit-lock.js');
 const { main, pointsAt } = require(scriptPath);
@@ -33,20 +34,81 @@ const issue = (number, body, extra = {}) => ({
 });
 const closed = (number, body, reason = 'completed', extra = {}) => issue(number, body, { state: 'closed', state_reason: reason, ...extra });
 
+// Real API shapes (captured from a private test repo, identity anonymised): a failed gh
+// call prints the JSON body on stdout and `gh: <message> (HTTP <code>)` on stderr.
+const TREE = 'fb5a31a3d63474e7aabaa02b8af2fc052f00b572';
+const res = (stdout, status = 0, stderr = '') => ({ status, stdout, stderr });
+const http = (code, message) => res(JSON.stringify({ message, documentation_url: 'https://docs.github.com/rest', status: String(code) }), 1, `gh: ${message} (HTTP ${code})`);
+const refJson = (ref, sha) => JSON.stringify({ ref, node_id: 'REF_x', url: `https://api.github.com/repos/${REPO}/git/${ref}`, object: { sha, type: 'commit', url: `https://api.github.com/repos/${REPO}/git/commits/${sha}` } });
+const commitJson = (sha, message, date = '2026-12-15T18:37:21Z') => JSON.stringify({ sha, node_id: 'C_x', author: { name: 'Jane Doe', email: 'jane@example.com', date }, committer: { name: 'Jane Doe', email: 'jane@example.com', date }, tree: { sha: TREE }, message, parents: [], verification: { verified: false, reason: 'unsigned' } });
+
+// A fake tracker for the issue listing and the git refs of one repo. override[kind] is
+// (n, args) => response | undefined: n counts the calls of that kind, undefined falls
+// through to the normal behaviour. onDelete runs when a DELETE arrives (before the ref
+// goes), afterDelete once it is gone: both play another session acting in between.
 function makeTracker(init = {}) {
-  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [] };
-  const res = (stdout, status = 0, stderr = '') => ({ status, stdout, stderr });
-  t.gh = (args) => {
-    t.calls.push(args.join(' '));
-    if (args[0] === 'api' && args.includes('--paginate') && /\/issues\?/.test(args[args.length - 1])) {
+  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], opts: [], refs: {}, commits: {}, override: init.override || {}, counts: {}, onDelete: null, afterDelete: null };
+  t.addCommit = (message) => {
+    const sha = crypto.createHash('sha1').update(`${message}#${Object.keys(t.commits).length}`).digest('hex');
+    t.commits[sha] = message;
+    return sha;
+  };
+  const kindOf = (args) => {
+    const url = args.find((a) => /^repos\//.test(a)) || '';
+    const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET';
+    if (/\/issues\?/.test(url)) return 'list';
+    if (/\/commits\/HEAD$/.test(url)) return 'tree';
+    if (method === 'POST' && /\/git\/commits$/.test(url)) return 'commit';
+    if (method === 'POST' && /\/git\/refs$/.test(url)) return 'create';
+    if (method === 'DELETE') return 'delete';
+    if (/\/git\/ref\//.test(url)) return 'read';
+    if (/\/git\/commits\/[0-9a-f]{40}$/.test(url)) return 'commitread';
+    return 'unknown';
+  };
+  const handlers = {
+    list: () => {
       if (t.failOn === 'list') return res('', 1, 'gh: HTTP 502');
       if (t.badJson) return res('not json');
-      // --slurp wraps the pages in one outer array: split in pages of two.
+      // --slurp wraps the pages in one outer array: pages of two.
       const pages = [];
       for (let i = 0; i < t.issues.length; i += 2) pages.push(t.issues.slice(i, i + 2));
       return res(JSON.stringify(pages));
-    }
-    return res('', 1, 'unexpected call');
+    },
+    tree: () => res(`${TREE}\n`),
+    commit: (args) => res(`${t.addCommit(args.find((a) => a.startsWith('message=')).slice(8))}\n`),
+    create: (args) => {
+      const ref = args.find((a) => a.startsWith('ref=')).slice(4);
+      const sha = args.find((a) => a.startsWith('sha=')).slice(4);
+      if (t.refs[ref]) return http(422, 'Reference already exists');
+      if (!t.commits[sha]) return http(422, 'Object does not exist');
+      t.refs[ref] = sha;
+      return res(refJson(ref, sha));
+    },
+    read: (args) => {
+      const ref = `refs/${args.find((a) => /\/git\/ref\//.test(a)).split('/git/ref/')[1]}`;
+      return t.refs[ref] ? res(refJson(ref, t.refs[ref])) : http(404, 'Not Found');
+    },
+    commitread: (args) => {
+      const sha = args.find((a) => /\/git\/commits\//.test(a)).split('/git/commits/')[1];
+      return t.commits[sha] ? res(commitJson(sha, t.commits[sha])) : http(404, 'Not Found');
+    },
+    delete: (args) => {
+      const ref = args.find((a) => /\/git\/refs\//.test(a)).split('/git/')[1];
+      if (t.onDelete) t.onDelete(t);
+      if (!t.refs[ref]) return http(422, 'Reference does not exist');
+      delete t.refs[ref];
+      if (t.afterDelete) t.afterDelete(t);
+      return res('');
+    },
+  };
+  t.gh = (args, opts) => {
+    t.calls.push(args.join(' '));
+    t.opts.push(opts);
+    const kind = kindOf(args);
+    t.counts[kind] = (t.counts[kind] || 0) + 1;
+    const over = t.override[kind] && t.override[kind](t.counts[kind], args);
+    if (over) return over;
+    return handlers[kind] ? handlers[kind](args) : res('', 1, 'unexpected call');
   };
   return t;
 }
@@ -156,6 +218,283 @@ const numbers = (r) => r.json.successors.map((s) => s.number);
   ok('an unparseable listing is an error', rb.code === 1 && rb.json.status === 'error');
   const ro = run({ gh: () => ({ status: 0, stdout: '{"a":1}', stderr: '' }) }, check());
   ok('an unexpected listing shape is an error', ro.code === 1 && ro.json.status === 'error');
+}
+
+// --- acquire ---------------------------------------------------------------------
+const REF = 'refs/trailhead/revisits/5';
+const acquire = (extra = []) => ['acquire', '--decision', '5', '--repo', REPO, ...extra];
+const release = (...extra) => ['release', '--decision', '5', '--repo', REPO, ...extra];
+const noEnv = { env: {} };
+const writes = (t) => t.calls.filter((c) => /--method (POST|DELETE|PATCH)/.test(c));
+
+{
+  const t = makeTracker({ issues: [issue(2, 'nothing here')] });
+  const r = run(t, acquire(['--session', 'sess-A']), noEnv);
+  ok('a free decision is acquired', r.code === 0 && r.json.status === 'acquired' && r.json.session === 'sess-A' && r.json.listing === 'ok');
+  ok('the ref points at the commit that acquire reports', t.refs[REF] === r.json.lock && /^[0-9a-f]{40}$/.test(r.json.lock));
+  ok('the commit message names the decision (no #), the session and a nonce', /^revisit lock: decision 5\n\nsession sess-A\nnonce [0-9a-f-]{36}$/.test(t.commits[r.json.lock]));
+  ok('the commit message has no host or path', !/\/|home|localhost/i.test(t.commits[r.json.lock].replace('revisit lock: decision 5', '')));
+  ok('the lock commit has no parents', !t.calls.some((c) => /parents/.test(c)) && /-f tree=fb5a31a3/.test(t.calls.find((c) => /git\/commits /.test(c))));
+  ok('every call is a gh api call, none pushes', t.calls.every((c) => c.startsWith('api ')) && !t.calls.some((c) => /push/.test(c)));
+  ok('lock calls carry the 30 s timeout, the listing none', t.opts.filter((o, i) => !/issues\?/.test(t.calls[i])).every((o) => o && o.timeout === 30000));
+  const r2 = run(makeTracker(), acquire(['--session', 'sess-A']), noEnv);
+  ok('a nonce makes two locks differ', r2.json.lock !== r.json.lock);
+}
+{
+  const t = makeTracker({ issues: [issue(9, 'Revisits: #5')] });
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok('a valid successor is tracked, no lock taken', r.code === 0 && r.json.status === 'tracked' && r.json.successors[0].number === 9 && writes(t).length === 0);
+  const tc = makeTracker({ issues: [closed(9, 'Revisits: #5')] });
+  const rc = run(tc, acquire(['--session', 'S']), noEnv);
+  ok('a resolved successor is tracked too', rc.json.status === 'tracked' && rc.json.successors[0].resolved === true && writes(tc).length === 0);
+  const td = makeTracker({ issues: [closed(9, 'Revisits: #5', 'duplicate')] });
+  ok('a dropped successor does not stop the lock', run(td, acquire(['--session', 'S']), noEnv).json.status === 'acquired');
+}
+{
+  const t = makeTracker({ failOn: 'list' });
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok('a failed listing does not stop the lock, and says so', r.code === 0 && r.json.status === 'acquired' && r.json.listing === 'failed');
+}
+// session id: --session, then CLAUDE_CODE_SESSION_ID, then CODEX_THREAD_ID, then a UUID
+{
+  const sid = (extra, env) => run(makeTracker(), acquire(extra), { env }).json.session;
+  ok('--session wins', sid(['--session', 'flag'], { CLAUDE_CODE_SESSION_ID: 'cc', CODEX_THREAD_ID: 'cx' }) === 'flag');
+  ok('CLAUDE_CODE_SESSION_ID next', sid([], { CLAUDE_CODE_SESSION_ID: 'cc', CODEX_THREAD_ID: 'cx' }) === 'cc');
+  ok('CODEX_THREAD_ID next', sid([], { CODEX_THREAD_ID: 'cx' }) === 'cx');
+  ok('a random UUID last', /^[0-9a-f-]{36}$/.test(sid([], {})));
+}
+// held: the ref belongs to another commit
+{
+  const t = makeTracker();
+  const other = t.addCommit('revisit lock: decision 5\n\nsession sess-B\nnonce n');
+  t.refs[REF] = other;
+  const r = run(t, acquire(['--session', 'sess-A']), noEnv);
+  ok('another holder: held with lock, holder, since', r.code === 0 && r.json.status === 'held' && r.json.lock === other && r.json.holder === 'sess-B' && r.json.since === '2026-12-15T18:37:21Z');
+  ok('another holder is not mine, successors listed again', r.json.mine === false && Array.isArray(r.json.successors) && r.json.successors.length === 0);
+  ok('held writes nothing but our own lock commit', t.calls.filter((c) => /--method DELETE|git\/refs/.test(c)).length === 1 && t.refs[REF] === other);
+  const mine = run(t, acquire(['--session', 'sess-B']), noEnv);
+  ok('the same session finds its own earlier lock: mine', mine.json.status === 'held' && mine.json.mine === true);
+  t.issues.push(issue(30, 'Revisits: #5'));
+  t.counts.list = 0;
+  t.override.list = (n) => (n === 1 ? res(JSON.stringify([[]])) : undefined);
+  const raced = run(t, acquire(['--session', 'sess-A']), noEnv);
+  ok('held lists the successors again (written after the first listing)', raced.json.status === 'held' && raced.json.successors.length === 1 && raced.json.successors[0].number === 30);
+}
+// the read-back decides
+{
+  const t = makeTracker();
+  t.override.create = (n, args) => {
+    const sha = args.find((a) => a.startsWith('sha=')).slice(4);
+    t.refs[REF] = sha;
+    return http(502, 'Bad Gateway');
+  };
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok('a lost create response is recognised as our own lock', r.json.status === 'acquired' && r.json.lock === t.refs[REF]);
+}
+{
+  const t = makeTracker();
+  t.override.create = (n, args) => (n === 1 ? http(422, 'Reference already exists') : undefined);
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok('"already exists" then 404: released in between, one retry', r.json.status === 'acquired' && t.counts.create === 2);
+  const t2 = makeTracker();
+  t2.override.create = () => http(422, 'Reference already exists');
+  const r2 = run(t2, acquire(['--session', 'S']), noEnv);
+  ok('still 404 after the retry is unlocked, retried once only', r2.json.status === 'unlocked' && t2.counts.create === 2);
+}
+for (const [name, failure] of [['Object does not exist', http(422, 'Object does not exist')], ['403', http(403, 'Resource not accessible by integration')], ['404 (no access)', http(404, 'Not Found')], ['500', http(500, 'Server Error')], ['network', res('', 1, 'dial tcp: i/o timeout')]]) {
+  const t = makeTracker();
+  t.override.create = () => failure;
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok(`create failing with ${name} and no ref: unlocked with a reason`, r.code === 0 && r.json.status === 'unlocked' && r.json.reason.length > 0 && t.counts.create === 1);
+}
+{
+  const t = makeTracker();
+  t.override.create = () => http(422, 'Reference already exists');
+  t.override.read = () => http(500, 'Server Error');
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok('"already exists" with an unreadable ref is held, lock and holder null', r.json.status === 'held' && r.json.lock === null && r.json.holder === null && r.json.mine === false);
+  const t2 = makeTracker();
+  t2.override.create = () => http(500, 'Server Error');
+  t2.override.read = () => http(500, 'Server Error');
+  ok('any other failure with an unreadable ref is unlocked', run(t2, acquire(['--session', 'S']), noEnv).json.status === 'unlocked');
+}
+for (const [name, kind] of [['the tree read', 'tree'], ['the commit', 'commit']]) {
+  const t = makeTracker();
+  t.override[kind] = () => http(500, 'Server Error');
+  const r = run(t, acquire(['--session', 'S']), noEnv);
+  ok(`a failed ${name} is unlocked, no ref created`, r.json.status === 'unlocked' && !t.counts.create);
+}
+{
+  const t = makeTracker();
+  t.override.read = () => res('{"unexpected":true}');
+  t.override.create = () => http(500, 'Server Error');
+  ok('an unexpected read-back shape is not taken for a lock', run(t, acquire(['--session', 'S']), noEnv).json.status === 'unlocked');
+}
+
+// --- release ---------------------------------------------------------------------
+// A lock held by session H on decision 5. `lock` is its commit sha.
+function lockedTracker(init = {}) {
+  const t = makeTracker(init);
+  t.lock = t.addCommit('revisit lock: decision 5\n\nsession H\nnonce n');
+  t.refs[REF] = t.lock;
+  t.otherLock = t.addCommit('revisit lock: decision 5\n\nsession X\nnonce m');
+  return t;
+}
+const deletes = (t) => t.calls.filter((c) => /--method DELETE/.test(c));
+const SUCC = () => issue(40, 'Revisits: #5');
+
+{
+  const t = lockedTracker();
+  const r = run(t, release('--lock', t.lock));
+  ok('no successor: released, the ref is gone', r.code === 0 && r.json.status === 'released' && !t.refs[REF] && deletes(t).length === 1);
+  ok('release reads the ref and lists twice around the delete', t.counts.list === 2 && t.counts.read === 2);
+  ok('release makes only API calls, none pushes', t.calls.every((c) => c.startsWith('api ')) && !t.calls.some((c) => /push|PATCH/.test(c)));
+}
+{
+  const t = makeTracker();
+  const r = run(t, release('--dropped', '40'));
+  ok('no ref is absent after one read', r.code === 0 && r.json.status === 'absent' && t.calls.length === 1);
+}
+{
+  const t = lockedTracker({ issues: [SUCC()] });
+  const r = run(t, release('--dropped', '41'));
+  ok('an open sibling keeps the lock, nothing deleted', r.code === 0 && r.json.status === 'kept' && r.json.by === 40 && r.json.lock === t.lock && deletes(t).length === 0 && t.refs[REF] === t.lock);
+  const tr = lockedTracker({ issues: [closed(40, 'Revisits: #5')] });
+  const rr = run(tr, release('--dropped', '41'));
+  ok('a resolved sibling keeps the lock too', rr.json.status === 'kept' && rr.json.by === 40 && deletes(tr).length === 0);
+}
+{
+  const t = lockedTracker({ issues: [SUCC(), closed(41, 'Revisits: #5', 'duplicate')] });
+  const r = run(t, release('--dropped', '40'));
+  ok('only the dropped and invalid siblings: released', r.json.status === 'released' && deletes(t).length === 1);
+}
+{
+  const t = lockedTracker({ issues: [SUCC()] });
+  t.failOn = 'list';
+  const r = run(t, release('--dropped', '41'));
+  ok('a failed first listing is an error with no delete', r.code === 1 && r.json.status === 'error' && deletes(t).length === 0 && t.refs[REF] === t.lock);
+}
+{
+  const t = lockedTracker();
+  t.override.read = () => http(500, 'Server Error');
+  const r = run(t, release('--dropped', '41'));
+  ok('a failed first read is an error, nothing deleted', r.code === 1 && r.json.status === 'error' && deletes(t).length === 0);
+}
+// --lock: the lock must be the one the user saw
+{
+  const t = lockedTracker();
+  const r = run(t, release('--lock', t.otherLock));
+  ok('--lock on another sha is not-yours, nothing deleted or listed', r.code === 0 && r.json.status === 'not-yours' && deletes(t).length === 0 && !t.counts.list && t.refs[REF] === t.lock);
+  const held = run(t, release('--lock', t.lock.toUpperCase()));
+  ok('the sha is compared case-insensitively', held.json.status === 'released');
+}
+{
+  // held, then the holder writes its successor, then the user clears: no DELETE call
+  const t = lockedTracker();
+  t.issues.push(SUCC());
+  const r = run(t, release('--lock', t.lock));
+  ok('--lock with a successor written since gives kept, no DELETE', r.json.status === 'kept' && r.json.by === 40 && deletes(t).length === 0);
+}
+{
+  const t = lockedTracker();
+  t.override.read = (n) => (n === 2 ? res(refJson(REF, t.otherLock)) : undefined);
+  const r = run(t, release('--lock', t.lock));
+  ok('the lock replaced between the reads: not-yours with --lock, no delete', r.json.status === 'not-yours' && deletes(t).length === 0);
+  const t2 = lockedTracker();
+  t2.override.read = (n) => (n === 2 ? res(refJson(REF, t2.otherLock)) : undefined);
+  const r2 = run(t2, release('--dropped', '41'));
+  ok('the lock replaced between the reads: error with --dropped, no delete', r2.code === 1 && r2.json.status === 'error' && r2.json.lock === t2.otherLock && deletes(t2).length === 0);
+}
+{
+  const t = lockedTracker();
+  t.override.read = (n) => (n === 2 ? http(404, 'Not Found') : undefined);
+  const r = run(t, release('--lock', t.lock));
+  ok('a ref gone before the delete goes straight to the second listing: absent', r.json.status === 'absent' && deletes(t).length === 0 && t.counts.list === 2);
+}
+// delete failures
+{
+  const t = lockedTracker();
+  t.override.delete = () => http(500, 'Server Error');
+  const r = run(t, release('--lock', t.lock));
+  ok('a failed delete with the ref still there is an error, no restore', r.code === 1 && r.json.status === 'error' && !t.counts.create && t.refs[REF] === t.lock);
+  const t2 = lockedTracker();
+  t2.override.delete = () => http(500, 'Server Error');
+  t2.override.read = (n) => (n >= 3 ? http(500, 'Server Error') : undefined);
+  const r2 = run(t2, release('--lock', t2.lock));
+  ok('a failed delete and a failed read: the reason says the state is unknown', r2.code === 1 && /unknown/.test(r2.json.reason));
+  const t3 = lockedTracker();
+  t3.override.delete = () => { delete t3.refs[REF]; return res('', 1, 'context deadline exceeded'); };
+  const r3 = run(t3, release('--lock', t3.lock));
+  ok('a delete whose response is lost but took effect: the 404 read-back goes on', r3.code === 0 && r3.json.status === 'absent' && !t3.refs[REF]);
+  const t4 = lockedTracker();
+  t4.override.delete = () => { delete t4.refs[REF]; t4.issues.push(SUCC()); return res('', 1, 'context deadline exceeded'); };
+  const r4 = run(t4, release('--lock', t4.lock));
+  ok('a lost delete response and a successor written meanwhile: lock restored', r4.json.status === 'kept' && r4.json.restored === true && t4.refs[REF] === t4.lock);
+}
+
+// The restore table, once with our delete succeeding and once with the DELETE answering
+// 422 "Reference does not exist" (another session deleted the ref first).
+const afterDelete = {
+  free: () => {},
+  putBack: (t) => { t.refs[REF] = t.lock; },
+  otherLock: (t) => { t.refs[REF] = t.otherLock; },
+};
+const ROWS = [
+  { name: 'successor, ref free', second: 'successor', after: 'free', expect: { status: 'kept', restored: true, by: 40 }, ref: (t) => t.lock, code: 0 },
+  { name: 'successor, put back by another releaser', second: 'successor', after: 'putBack', expect: { status: 'kept', restored: true, by: 40 }, ref: (t) => t.lock, code: 0 },
+  { name: 'successor, another lock in place', second: 'successor', after: 'otherLock', expect: { status: 'kept', restored: false, by: 40 }, lockOf: (t) => t.otherLock, ref: (t) => t.otherLock, code: 0 },
+  { name: 'successor, restore fails', second: 'successor', after: 'free', failCreate: true, expect: { status: 'error', unprotected: true, by: 40 }, ref: () => undefined, code: 1 },
+  { name: 'listing fails, ref free', second: 'listfail', after: 'free', expect: { status: 'error', restored: true, by: null }, ref: (t) => t.lock, code: 1 },
+  { name: 'listing fails, another lock in place', second: 'listfail', after: 'otherLock', expect: { status: 'error', restored: false, by: null }, lockOf: (t) => t.otherLock, ref: (t) => t.otherLock, code: 1 },
+  { name: 'listing fails, restore fails', second: 'listfail', after: 'free', failCreate: true, expect: { status: 'error', unprotected: true, by: null }, ref: () => undefined, code: 1 },
+];
+for (const mode of ['delete ok', 'delete 422']) {
+  for (const row of ROWS) {
+    const t = lockedTracker();
+    t.afterDelete = afterDelete[row.after];
+    if (row.second === 'successor') t.onDelete = (tr) => { tr.issues.push(SUCC()); };
+    if (row.second === 'listfail') t.override.list = (n) => (n === 2 ? http(502, 'Bad Gateway') : undefined);
+    if (row.failCreate) t.override.create = () => http(500, 'Server Error');
+    if (mode === 'delete 422') {
+      // another session deleted the ref (and may have acted after) before our DELETE
+      const hook = t.onDelete;
+      t.override.delete = () => {
+        if (hook) hook(t);
+        delete t.refs[REF];
+        afterDelete[row.after](t);
+        return http(422, 'Reference does not exist');
+      };
+    }
+    const r = run(t, release('--lock', t.lock));
+    const label = `${mode}, ${row.name}`;
+    const exp = row.expect;
+    ok(`${label}: status and exit`, r.json.status === exp.status && r.code === row.code);
+    for (const key of ['restored', 'unprotected', 'by']) if (key in exp) ok(`${label}: ${key}`, r.json[key] === exp[key]);
+    if (row.lockOf) ok(`${label}: the other lock's sha is reported`, r.json.lock === row.lockOf(t));
+    if (row.expect.status === 'kept' && row.expect.restored) ok(`${label}: kept reports the old lock`, r.json.lock === t.lock);
+    ok(`${label}: the ref ends as expected`, t.refs[REF] === row.ref(t));
+  }
+}
+{
+  const t = lockedTracker();
+  t.onDelete = (tr) => { tr.issues.push(SUCC()); };
+  t.override.delete = () => { delete t.refs[REF]; t.issues.push(SUCC()); return http(422, 'Reference does not exist'); };
+  const r = run(t, release('--dropped', '41'));
+  ok('--dropped follows the same restore path', r.json.status === 'kept' && r.json.restored === true && t.refs[REF] === t.lock);
+}
+{
+  const t = lockedTracker({ issues: [SUCC()] });
+  const r = run(t, release('--dropped', '40'));
+  ok('the dropped ticket is left out of both listings: released', r.json.status === 'released');
+}
+
+// --- usage (acquire, release) ----------------------------------------------------
+for (const argv of [['acquire'], ['acquire', '--repo', REPO], ['acquire', '--decision', '5', '--repo', REPO, '--session', ' '], ['acquire', '--decision', '5', '--repo', REPO, '--flag'],
+  ['release', '--decision', '5', '--repo', REPO], ['release', '--decision', '5', '--repo', REPO, '--dropped', '3', '--lock', 'a'.repeat(40)],
+  ['release', '--decision', '5', '--repo', REPO, '--lock', 'abc'], ['release', '--decision', '5', '--repo', REPO, '--dropped', 'x'], ['release', '--decision', '5', '--repo', REPO, '--session', 's', '--dropped', '3']]) {
+  const t = makeTracker();
+  const r = run(t, argv);
+  ok(`usage error exit 2: ${argv.join(' ')}`, r.code === 2 && t.calls.length === 0 && r.errOut.length > 0);
 }
 
 // --- usage -------------------------------------------------------------------------
