@@ -5,7 +5,7 @@
 // the mark when a human takes the ticket back. #282.
 //
 // CLI:
-//   node trailhead-needs-you.js park  --issue <n> --reason <text> --repo <owner/name> [--keep-claim]
+//   node trailhead-needs-you.js park  --issue <n> --reason <text> --repo <owner/name> [--keep-claim] [--session <id>]
 //   node trailhead-needs-you.js clear --issue <n> --repo <owner/name>
 //   node trailhead-needs-you.js sweep --repo <owner/name>
 //
@@ -13,16 +13,24 @@
 // never set on a ticket still claimed by the run):
 //   1. secret-scan the reason with the shipped secret-guard (fail closed: nothing is
 //      written when the guard is missing or hits);
+//   1b. (#441) check the claim lock (trailhead-claim-lock.js). Held by another session:
+//      nothing is written and the answer is `held` (below). A failed read is an error;
 //   2. ensure the repo label `trailhead:needs-you` (`gh label create --force`);
 //   3. read the ticket's labels, assignees and comments;
 //   4. post a comment whose first line is exactly `NEEDS YOU`, a blank line, then the
 //      reason, unless the latest comment with that first line carries the same reason
 //      (whitespace-normalised). Limit: dedup only sees the comments `gh` returns, so on
 //      a very long thread the worst case is one duplicate comment, never a missing one;
-//   5. unassign `@me` when the ticket is assigned;
+//   5. release our claim lock, then unassign `@me` when the ticket is assigned. A release
+//      that finds another holder (it changed hands meanwhile) skips the unassign and the
+//      label and answers `held`; a release error is a park error;
 //   6. add the label last.
+// --session names the holder when the environment carries no session id (the `anon:`
+//   id a claim printed). Without it the id is read from CLAUDE_CODE_SESSION_ID and
+//   CODEX_THREAD_ID, as the claim lock does.
 // park --keep-claim (#439): for a mark that must not strip a claim, e.g. a duplicate
-//   revisit flagged from one of two sessions sharing an account. Step 5 is skipped, and
+//   revisit flagged from one of two sessions sharing an account. Step 5 is skipped, the
+//   claim lock is never read or released, and
 //   the ticket's state is read before anything is written: a closed ticket gets no
 //   comment and no label (`{"status":"closed","issue":n}`, exit 0).
 // clear: when the ticket carries the label, remove it; otherwise a no-op.
@@ -31,6 +39,8 @@
 //
 // Prints exactly one JSON line on stdout:
 //   park:  {"status":"ok","issue":n,"commented":bool,"unassigned":bool,"labelled":bool}
+//          {"status":"held","issue":n,"lock":sha|null,"holder":id|null,"since":date|null}
+//          (another session holds the claim lock; exit 0)
 //   clear: {"status":"ok","issue":n,"cleared":bool}
 //   sweep: {"status":"ok","cleared":[n,...]}  (an error also carries the cleared list)
 //   error: {"status":"error","reason":"..."}
@@ -39,6 +49,7 @@
 
 const { spawnSync } = require('child_process');
 const { gitEnv } = require('./trailhead-git-env.js');
+const claimLock = require('./trailhead-claim-lock.js');
 const fs = require('fs');
 const path = require('path');
 
@@ -48,8 +59,8 @@ const LABEL_DESC = 'Needs you: an autonomous run parked it for the human';
 const MARKER = 'NEEDS YOU';
 const SWEEP_LIMIT = 1000;
 
-function defaultGh(args) {
-  const r = spawnSync('gh', args, { encoding: 'utf8', env: gitEnv(), maxBuffer: 64 * 1024 * 1024 });
+function defaultGh(args, opts = {}) {
+  const r = spawnSync('gh', args, { encoding: 'utf8', env: gitEnv(), maxBuffer: 64 * 1024 * 1024, timeout: opts.timeout });
   return { status: r.status === null ? 1 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? String(r.error.message) : '') };
 }
 
@@ -93,8 +104,8 @@ function secretProblem(text, guard) {
 function parseArgs(argv) {
   const cmd = argv[0];
   if (!['park', 'clear', 'sweep'].includes(cmd)) return { error: `usage: expected park, clear or sweep, got: ${cmd === undefined ? '(nothing)' : cmd}` };
-  const allowed = { park: ['--issue', '--reason', '--repo', '--keep-claim'], clear: ['--issue', '--repo'], sweep: ['--repo'] }[cmd];
-  const o = { cmd, issue: null, reason: null, repo: null, keepClaim: false };
+  const allowed = { park: ['--issue', '--reason', '--repo', '--keep-claim', '--session'], clear: ['--issue', '--repo'], sweep: ['--repo'] }[cmd];
+  const o = { cmd, issue: null, reason: null, repo: null, keepClaim: false, session: null };
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
     if (!allowed.includes(flag)) return { error: `usage: unknown argument: ${flag}` };
@@ -105,6 +116,9 @@ function parseArgs(argv) {
     if (flag === '--repo') {
       if (!/^[^/\s]+\/[^/\s]+$/.test(v)) return { error: `usage: --repo must be owner/name, got: ${v}` };
       o.repo = v;
+    } else if (flag === '--session') {
+      if (!v.trim()) return { error: 'usage: --session must not be empty' };
+      o.session = v;
     } else if (flag === '--issue') {
       if (!/^[1-9]\d*$/.test(v)) return { error: `usage: --issue must be a positive integer, got: ${v}` };
       o.issue = Number(v);
@@ -171,7 +185,7 @@ function alreadyCommented(comments, reason) {
   return norm(latest.slice(latest.indexOf('\n') + 1)) === norm(reason);
 }
 
-function main(argv, { gh, guard, stdout, stderr } = {}) {
+function main(argv, { gh, guard, stdout, stderr, env } = {}) {
   const out = stdout || process.stdout;
   const err = stderr || process.stderr;
   const o = parseArgs(argv || []);
@@ -197,6 +211,15 @@ function main(argv, { gh, guard, stdout, stderr } = {}) {
   const problem = secretProblem(o.reason, guard === undefined ? loadGuard() : guard);
   if (problem) return fail(problem);
 
+  // The claim lock: another session's ticket is left alone, before any write.
+  const session = o.keepClaim ? null : claimLock.identity(env || process.env, o.session).id;
+  const held = (l) => { emit({ status: 'held', issue: o.issue, lock: l.lock ?? null, holder: l.holder ?? null, since: l.since ?? null }); return 0; };
+  if (!o.keepClaim) {
+    const lock = claimLock.checkLock(run, o.repo, o.issue, session);
+    if (lock.status === 'error') return fail(lock.reason);
+    if (lock.status === 'held') return held(lock);
+  }
+
   // keep-claim reads the state first, so a closed ticket sees no write at all.
   let cur = null;
   if (o.keepClaim) {
@@ -220,6 +243,12 @@ function main(argv, { gh, guard, stdout, stderr } = {}) {
     commented = true;
   }
 
+  if (!o.keepClaim) {
+    const rel = claimLock.releaseLock(run, o.repo, o.issue, session);
+    if (rel.status === 'error') return fail(`releasing the claim lock failed: ${rel.reason}`);
+    if (rel.status === 'not-yours') return held(rel);
+  }
+
   let unassigned = false;
   if (cur.assignees.length && !o.keepClaim) {
     const u = run(['issue', 'edit', n, '--remove-assignee', '@me', ...R]);
@@ -237,7 +266,7 @@ function main(argv, { gh, guard, stdout, stderr } = {}) {
   return 0;
 }
 
-module.exports = { main, parseArgs, alreadyCommented, loadGuard, secretProblem };
+module.exports = { main, defaultGh, parseArgs, alreadyCommented, loadGuard, secretProblem };
 
 if (require.main === module) {
   process.exit(main(process.argv.slice(2), {}));

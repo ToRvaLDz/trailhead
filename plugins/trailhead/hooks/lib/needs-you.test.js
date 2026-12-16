@@ -12,23 +12,55 @@ const fs = require('fs');
 const os = require('os');
 
 const scriptPath = path.resolve(__dirname, '..', '..', 'templates', 'trailhead-needs-you.js');
-const { main } = require(scriptPath);
+const { main, defaultGh } = require(scriptPath);
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
+
+const REPO = 'o/r';
+const SHA_A = 'a'.repeat(40);
+const SHA_B = 'b'.repeat(40);
+const ME = 'claude:sess-a'; // the session the tests run as, injected through `env`
+const OTHER = 'claude:sess-b';
+const ENV = { CLAUDE_CODE_SESSION_ID: 'sess-a' };
 
 const fakeGuard = { scan: (text) => (/ghp_[A-Za-z0-9]{20,}/.test(text) ? 'github token' : null) };
 
 // --- fake tracker ------------------------------------------------------------
 // One issue: labels [names], assignees [logins], comments [bodies]. failOn names the
-// gh step that fails: ensure | view | comment | unassign | label | remove.
+// gh step that fails: ensure | view | comment | unassign | label | remove | lock.
+// The claim lock of ticket 7 is `locks`: one entry per read of the ref (the last one
+// repeats), each null (free), { sha, holder } or { sha, holder: null } (unreadable).
+// The shapes are the live API ones (identities anonymised).
 function makeTracker(init = {}) {
-  const t = { labels: init.labels || [], assignees: init.assignees || [], comments: init.comments || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], ensured: false, state: init.state || 'OPEN' };
+  const t = { labels: init.labels || [], assignees: init.assignees || [], comments: init.comments || [], failOn: init.failOn || null, badJson: !!init.badJson, calls: [], ensured: false, state: init.state || 'OPEN', locks: init.locks || [null], reads: 0, released: 0 };
   const res = (stdout, status = 0) => ({ status, stdout, stderr: status ? 'forced failure' : '' });
   const step = (name, fn) => (t.failOn === name ? res('', 1) : fn());
+  const http = (code, message) => res(JSON.stringify({ message, documentation_url: 'https://docs.github.com/rest', status: String(code) }), 1, `gh: ${message} (HTTP ${code})`);
+  const lockNow = () => t.locks[Math.min(t.reads - 1, t.locks.length - 1)];
+  const api = (args) => {
+    const url = args.find((x) => /^repos\//.test(x)) || '';
+    if (/\/git\/ref\/trailhead\/claims\/7$/.test(url)) {
+      t.reads++;
+      if (t.failOn === 'lock') return http(500, 'Server Error');
+      const l = lockNow();
+      if (!l) return http(404, 'Not Found');
+      return res(JSON.stringify({ ref: 'refs/trailhead/claims/7', node_id: 'REF_x', object: { sha: l.sha, type: 'commit' } }));
+    }
+    const m = /\/git\/commits\/([0-9a-f]{40})$/.exec(url);
+    if (m) {
+      const l = t.locks.find((x) => x && x.sha === m[1]);
+      if (!l || l.holder === null) return http(404, 'Not Found');
+      return res(JSON.stringify({ sha: m[1], message: `claim lock: ticket 7\n\nsession ${l.holder}\nnonce n`, author: { name: 'Jane Doe', date: '2026-12-15T18:37:21Z' }, committer: { name: 'Jane Doe', date: '2026-12-15T18:37:21Z' } }));
+    }
+    if (url === `repos/${REPO}`) return res('R_kgDOTEST\n');
+    if (args[1] === 'graphql') { t.released++; t.locks = [null]; t.reads = 1; return res(JSON.stringify({ data: { updateRefs: { clientMutationId: null } } })); }
+    return res('', 1, 'unexpected api call');
+  };
   t.gh = (args) => {
     t.calls.push(args.join(' '));
     const [a, b] = args;
+    if (a === 'api') return api(args);
     if (a === 'label' && b === 'create') return step('ensure', () => { t.ensured = true; return res(''); });
     if (a === 'issue' && b === 'view') {
       return step('view', () => (t.badJson ? res('not json') : res(JSON.stringify({
@@ -52,7 +84,7 @@ function makeTracker(init = {}) {
 function run(t, argv, extra = {}) {
   let out = '';
   let errOut = '';
-  const code = main(argv, { gh: t.gh, guard: fakeGuard, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { errOut += s; } }, ...extra });
+  const code = main(argv, { gh: t.gh, guard: fakeGuard, env: ENV, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { errOut += s; } }, ...extra });
   let json = null;
   try { json = JSON.parse(out.trim()); } catch { /* not json */ }
   return { code, out, json, errOut };
@@ -76,7 +108,7 @@ const idx = (t, re) => t.calls.findIndex((c) => re.test(c));
   const iL = idx(t, /--add-label trailhead:needs-you/);
   ok('call order: ensure, view, comment, unassign, label', iE >= 0 && iE < iV && iV < iC && iC < iU && iU < iL);
   ok('label ensured with the color and description', t.calls[iE].includes('--color D93F0B') && t.calls[iE].includes('--description'));
-  ok('-R passed on every call', t.calls.every((c) => c.includes('-R o/r')));
+  ok('-R passed on every gh issue and label call', t.calls.filter((c) => !/^api /.test(c)).every((c) => c.includes('-R o/r')));
   ok('final state: unassigned and labelled', t.assignees.length === 0 && t.labels.includes('trailhead:needs-you'));
 }
 
@@ -116,6 +148,7 @@ const idx = (t, re) => t.calls.findIndex((c) => re.test(c));
   ok('keep-claim with a failed read writes nothing', run(tf, keep()).code === 1 && tf.calls.length === 1);
   const tp = makeTracker({ assignees: ['me'], state: 'CLOSED' });
   ok('plain park does not read the state', (run(tp, park()), !tp.calls.some((c) => /state/.test(c))));
+  ok('keep-claim never touches the claim lock', t.calls.every((c) => !/^api /.test(c)));
   ok('--keep-claim is for park only', run(makeTracker(), [...clear, '--keep-claim']).code === 2);
 }
 
@@ -187,7 +220,7 @@ const sweep = ['sweep', '--repo', 'o/r'];
   ok('sweep ok, one JSON line', r.code === 0 && r.json.status === 'ok' && r.out.trim().split('\n').length === 1);
   ok('sweep clears every closed labelled ticket', JSON.stringify(r.json.cleared) === '[12,85]' && t.closed.length === 0);
   ok('sweep lists only closed tickets with the label', /^issue list --state closed --label trailhead:needs-you --json number --limit \d+ -R o\/r$/.test(t.calls[0]));
-  ok('sweep passes -R on every call', t.calls.every((c) => c.includes('-R o/r')));
+  ok('sweep passes -R on every call', t.calls.filter((c) => !/^api /.test(c)).every((c) => c.includes('-R o/r')));
   const r2 = run(t, sweep);
   ok('sweep is a no-op when nothing is left', r2.code === 0 && r2.json.cleared.length === 0 && t.calls.filter((c) => /--remove-label/.test(c)).length === 2);
 }
@@ -199,6 +232,73 @@ const sweep = ['sweep', '--repo', 'o/r'];
   const tp = makeSweepTracker({ closed: [3, 4, 5], failRemove: [4] });
   const rp = run(tp, sweep);
   ok('a failed removal is an error naming it, the others still cleared', rp.code === 1 && rp.json.status === 'error' && /#4/.test(rp.json.reason) && JSON.stringify(rp.json.cleared) === '[3,5]');
+}
+
+// --- park and the claim lock (#441) ------------------------------------------------
+{
+  const t = makeTracker({ assignees: ['me'] });
+  const r = run(t, park());
+  ok('a free lock parks as before', r.code === 0 && r.json.status === 'ok' && r.json.unassigned === true && t.released === 0);
+  ok('the lock is checked before any write', idx(t, /^api repos\/o\/r\/git\/ref\/trailhead\/claims\/7/) >= 0 && idx(t, /^api repos\/o\/r\/git\/ref\//) < idx(t, /^label create/));
+}
+{
+  const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: OTHER }] });
+  const r = run(t, park());
+  ok('a lock held by another session answers held, exit 0', r.code === 0 && JSON.stringify(r.json) === JSON.stringify({ status: 'held', issue: 7, lock: SHA_A, holder: OTHER, since: '2026-12-15T18:37:21Z' }));
+  ok('held writes nothing: no label, comment, unassign or delete', t.calls.every((c) => /^api repos\/o\/r\/git\/(ref|commits)\//.test(c)));
+  ok('held leaves the assignee and the labels', t.assignees.length === 1 && t.labels.length === 0 && t.comments.length === 0);
+}
+{
+  const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: null }] });
+  const r = run(t, park());
+  ok('an unreadable holder is held with holder null, nothing written', r.code === 0 && r.json.status === 'held' && r.json.holder === null && t.comments.length === 0 && t.assignees.length === 1);
+}
+{
+  const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: ME }] });
+  const r = run(t, park());
+  ok('our own lock is released while parking', r.code === 0 && r.json.status === 'ok' && t.released === 1 && r.json.unassigned === true);
+  const iC = idx(t, /^issue comment 7/);
+  const iR = idx(t, /^api graphql/);
+  const iU = idx(t, /--remove-assignee @me/);
+  const iL = idx(t, /--add-label trailhead:needs-you/);
+  ok('the release comes just before the unassign, the label last', iC < iR && iR < iU && iU < iL);
+  ok('release never uses DELETE or push', t.calls.every((c) => !/DELETE/.test(c) && !/push/.test(c)));
+}
+{
+  // The lock changed hands between the check and the release: not-yours skips the rest.
+  const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: ME }, { sha: SHA_B, holder: OTHER }] });
+  const r = run(t, park());
+  ok('not-yours at the release answers held', r.code === 0 && r.json.status === 'held' && r.json.lock === SHA_B && r.json.holder === OTHER);
+  ok('not-yours skips the unassign and the label', t.assignees.length === 1 && !t.labels.includes('trailhead:needs-you') && !t.calls.some((c) => /--remove-assignee|--add-label/.test(c)));
+}
+{
+  const t = makeTracker({ assignees: ['me'], failOn: 'lock' });
+  const r = run(t, park());
+  ok('a failed lock read is a park error, nothing written', r.code === 1 && r.json.status === 'error' && /lock/.test(r.json.reason) && t.calls.every((c) => /^api /.test(c)));
+  const t2 = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: ME }, { sha: SHA_B, holder: null }] });
+  const r2 = run(t2, park());
+  ok('a release error is a park error and keeps the assignee', r2.code === 1 && r2.json.status === 'error' && t2.assignees.length === 1 && !t2.labels.includes('trailhead:needs-you'));
+}
+{
+  const t = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: 'anon:u-1' }] });
+  const r = run(t, [...park(), '--session', 'anon:u-1'], {});
+  ok('--session names the holder when no id is in the environment', r.json.status === 'ok' && t.released === 1);
+  ok('--session is for park only', run(makeTracker(), [...clear, '--session', 'x']).code === 2);
+  const t2 = makeTracker({ assignees: ['me'], locks: [{ sha: SHA_A, holder: ME }] });
+  const r2 = run(t2, park(), { env: { CLAUDE_CODE_SESSION_ID: 'sess-z' } });
+  ok('the injected env decides who we are', r2.json.status === 'held' && r2.json.holder === ME);
+}
+{
+  // defaultGh honours a timeout: a fake gh that outlives it is a failure, not a hang.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-you-to-'));
+  fs.writeFileSync(path.join(tmp, 'gh'), '#!/bin/sh\nsleep 5\n', { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = tmp + path.delimiter + saved;
+  const t0 = Date.now();
+  const r = defaultGh(['x'], { timeout: 200 });
+  process.env.PATH = saved;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  ok('defaultGh gives up after its timeout', r.status !== 0 && Date.now() - t0 < 4000);
 }
 
 // --- usage ----------------------------------------------------------------------
@@ -220,6 +320,7 @@ for (const argv of [['sweep'], ['sweep', '--repo', 'nope'], ['sweep', '--repo', 
   const script = `#!/bin/sh
 echo "$*" >> "${log}"
 case "$*" in
+  api*) echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
   "issue view"*)
     if grep -q -- '--add-label' "${log}"; then L='{"name":"trailhead:needs-you"}'; else L=''; fi
     echo "{\\"labels\\":[$L],\\"assignees\\":[{\\"login\\":\\"me\\"}],\\"comments\\":[]}" ;;
