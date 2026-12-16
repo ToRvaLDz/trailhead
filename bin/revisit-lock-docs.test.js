@@ -51,6 +51,7 @@ for (const s of ['`tracked`', '`acquired`', '`held`', '`unlocked`', '`released`'
   ok(`shared: status ${s}`, shared.includes(s));
 }
 ok('shared: names the helper', shared.includes('trailhead-revisit-lock.js'));
+ok('shared: session identity joins both host ids and an anon id is passed back', /both when both are set/.test(shared) && /an `anon:` id as `session`/.test(shared) && /pass it back with `--session`/.test(shared));
 ok('shared: the listing is GraphQL', /GraphQL/.test(shared) && !/lists the issues through REST/.test(shared));
 ok('shared: an error is never "no duplicate"', /never read as "no duplicate"/.test(shared));
 ok('shared: the park uses --keep-claim', shared.includes('park --keep-claim'));
