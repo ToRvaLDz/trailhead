@@ -25,78 +25,24 @@
 Un progetto vero non sta in una sessione di un agente. Chiedi «tutta l'app» e ottieni un'ipotesi detta con sicurezza; la spezzi tu e diventi il project manager, la memoria e la colla.
 
 <table>
-<tr>
-<th width="50%">😵 Senza trailhead</th>
-<th width="50%">🗺️ Con trailhead</th>
-</tr>
-<tr>
-<td>L'agente <b>indovina</b> le decisioni importanti e te ne accorgi tre file dopo.</td>
-<td>Le decisioni sono <b>ticket</b>: le opzioni sul tavolo, poi un grilling, una domanda alla volta, finché scegli <b>tu</b>.</td>
-</tr>
-<tr>
-<td>Il piano vive in una chat che <b>finisce</b>, o in note locali che nessun altro vede.</td>
-<td>Il piano vive su <b>GitHub Issues</b>: la mappa, la discussione, il piano e la verifica, visibili a tutto il team.</td>
-</tr>
-<tr>
-<td>Ogni sessione riparte da <b>zero</b>: cosa si è deciso, cosa manca, cosa viene dopo?</td>
-<td>La <b>frontier</b> dice cosa si può prendere adesso; <code>/trailhead:work</code> lo prende con tutto il contesto.</td>
-</tr>
-<tr>
-<td>Due agenti nello stesso checkout si <b>sovrascrivono</b> a vicenda.</td>
-<td>Assegnarsi un ticket lo <b>prenota</b>, e ogni sessione concorrente ha il suo worktree o clone.</td>
-</tr>
-<tr>
-<td>«Fatto» vuol dire «<b>compila</b>».</td>
-<td>Fatto vuol dire <b>verificato</b>: test, review avversariale e accettazione prima che il ticket si chiuda.</td>
-</tr>
+<tr><th>😵 Senza trailhead → 🗺️ Con trailhead</th></tr>
+<tr><td>😵 L'agente <b>indovina</b> le decisioni importanti e te ne accorgi tre file dopo.<br>🗺️ Le decisioni sono <b>ticket</b>: le opzioni sul tavolo, poi un grilling, una domanda alla volta, finché scegli <b>tu</b>.</td></tr>
+<tr><td>😵 Il piano vive in una chat che <b>finisce</b>, o in note locali che nessun altro vede.<br>🗺️ Il piano vive su <b>GitHub Issues</b>: la mappa, la discussione, il piano e la verifica, visibili a tutto il team.</td></tr>
+<tr><td>😵 Ogni sessione riparte da <b>zero</b>: cosa si è deciso, cosa manca, cosa viene dopo?<br>🗺️ La <b>frontier</b> dice cosa si può prendere adesso; <code>/trailhead:work</code> lo prende con tutto il contesto.</td></tr>
+<tr><td>😵 Due agenti nello stesso checkout si <b>sovrascrivono</b> a vicenda.<br>🗺️ Assegnarsi un ticket lo <b>prenota</b>, e ogni sessione concorrente ha il suo worktree o clone.</td></tr>
+<tr><td>😵 «Fatto» vuol dire «<b>compila</b>».<br>🗺️ Fatto vuol dire <b>verificato</b>: test, review avversariale e accettazione prima che il ticket si chiuda.</td></tr>
 </table>
 
 <br>
 
 ## ✨ Cosa ottieni
 
-<table>
-<tr>
-<td width="33%" valign="top">
-
-### 🗺️ Una mappa, non una lista
-Un'idea grande diventa una issue mappa con un ticket figlio per ogni decisione, domanda di ricerca e pezzo di lavoro. Ciò che non sai ancora formulare aspetta nella **fog** finché le risposte precedenti non la diradano.
-
-</td>
-<td width="33%" valign="top">
-
-### ⚙️ Il motore giusto per ogni ticket
-Una **decisione** si sceglie con un grilling, una **ricerca** raccoglie un fatto, una **build** si pianifica e si costruisce, un **bug** si riproduce prima di correggerlo.
-
-</td>
-<td width="33%" valign="top">
-
-### 🤖 Dagli una mappa, torna dopo
-`/trailhead:auto` lavora una mappa senza presidio, fino a quattro slot in parallelo, e lascia un report, i ticket che hanno bisogno di te e i commit da pushare.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### 👥 Fatto per i team
-Persone e agenti condividono una frontier, un ticket a testa. Metti in pausa, riprendi o dividi un ticket, e porta avanti più mappe affiancate.
-
-</td>
-<td valign="top">
-
-### 🎨 Mockup e accettazione
-Vedi la schermata prima che venga scritta, e chiudi una funzionalità solo dopo averla provata come farebbe un utente.
-
-</td>
-<td valign="top">
-
-### 🛡️ Self-contained, con le guardie
-Niente altro da installare: trailhead ha i propri agent del motore e dodici hook di guardia, su Claude Code e Codex CLI. Può anche suggerire una skill installabile adatta al lavoro, senza mai installarla senza il tuo sì.
-
-</td>
-</tr>
-</table>
+- **🗺️ Una mappa, non una lista.** Un'idea grande diventa una issue mappa con un ticket figlio per ogni decisione, domanda di ricerca e pezzo di lavoro. Ciò che non sai ancora formulare aspetta nella **fog** finché le risposte precedenti non la diradano.
+- **⚙️ Il motore giusto per ogni ticket.** Una **decisione** si sceglie con un grilling, una **ricerca** raccoglie un fatto, una **build** si pianifica e si costruisce, un **bug** si riproduce prima di correggerlo.
+- **🤖 Dagli una mappa, torna dopo.** `/trailhead:auto` lavora una mappa senza presidio, fino a quattro slot in parallelo, e lascia un report, i ticket che hanno bisogno di te e i commit da pushare.
+- **👥 Fatto per i team.** Persone e agenti condividono una frontier, un ticket a testa. Metti in pausa, riprendi o dividi un ticket, e porta avanti più mappe affiancate.
+- **🎨 Mockup e accettazione.** Vedi la schermata prima che venga scritta, e chiudi una funzionalità solo dopo averla provata come farebbe un utente.
+- **🛡️ Self-contained, con le guardie.** Niente altro da installare: trailhead ha i propri agent del motore e dodici hook di guardia, su Claude Code e Codex CLI. Può anche suggerire una skill installabile adatta al lavoro, senza mai installarla senza il tuo sì.
 
 <br>
 
@@ -112,20 +58,13 @@ Ogni ticket build percorre lo stesso ciclo disciplinato, e ogni passo è un comm
 
 La mod inclusa mette la mappa accanto alla conversazione: i tuoi ticket in corso, ciò che aspetta te e la frontier con un pulsante `work` per ogni ticket. Una banda sopra il prompt mostra il ticket in gioco, e la sessione prende il suo nome.
 
-<table>
-<tr>
-<td width="58%" valign="top"><img src="assets/screenshots/map-panel.png" width="100%" alt="Il pannello della mappa: mappe aperte, in corso, needs you, la frontier con un pulsante work per ticket, UAT, in pausa, bloccati e il burn-down"></td>
-<td width="42%" valign="top">
-<img src="assets/screenshots/work-state-band.png" width="100%" alt="La banda della pipeline sopra il prompt e la voce di stato trailhead sotto">
-<br><br>
-<b>📍 Sai sempre dove sei.</b> La banda mostra il ticket in gioco e il suo step: discuss, plan, execute, verify.
-<br><br>
-<b>▶️ Si parte con un clic.</b> Ogni ticket della frontier ha un pulsante <code>work</code> che pulisce il contesto e lo avvia.
-<br><br>
-<b>📉 Lo vedi calare.</b> Il burn-down segue i ticket aperti dal primo fino alla destinazione.
-</td>
-</tr>
-</table>
+<img src="assets/screenshots/map-panel.png" width="560" alt="Il pannello della mappa: mappe aperte, in corso, needs you, la frontier con un pulsante work per ticket, UAT, in pausa, bloccati e il burn-down">
+
+<img src="assets/screenshots/work-state-band.png" width="560" alt="La banda della pipeline sopra il prompt e la voce di stato trailhead sotto">
+
+- **📍 Sai sempre dove sei.** La banda mostra il ticket in gioco e il suo step: discuss, plan, execute, verify.
+- **▶️ Si parte con un clic.** Ogni ticket della frontier ha un pulsante `work` che pulisce il contesto e lo avvia.
+- **📉 Lo vedi calare.** Il burn-down segue i ticket aperti dal primo fino alla destinazione.
 
 <br>
 
@@ -158,18 +97,12 @@ Su Codex il punto d'ingresso è `$trailhead`. Tutte le opzioni sono in [Getting 
 
 La documentazione è in inglese.
 
-<table>
-<tr>
-<td>🧠 <a href="https://trailhead.marcomigozzi.it/docs/concepts"><b>Core concepts</b></a><br><sub>mappe, frontier, fog, ancore</sub></td>
-<td>🔄 <a href="https://trailhead.marcomigozzi.it/docs/workflow"><b>Workflow</b></a><br><sub>il ciclo di vita e un esempio completo</sub></td>
-<td>⌨️ <a href="https://trailhead.marcomigozzi.it/docs/commands"><b>Commands</b></a><br><sub>tutti i 24 verbi</sub></td>
-</tr>
-<tr>
-<td>👥 <a href="https://trailhead.marcomigozzi.it/docs/teamwork"><b>Working as a team</b></a><br><sub>prenotazione, isolamento, cattura dalla CI</sub></td>
-<td>🎨 <a href="https://trailhead.marcomigozzi.it/docs/design"><b>Design mockups</b></a><br><sub>vederlo prima di costruirlo</sub></td>
-<td>⚙️ <a href="https://trailhead.marcomigozzi.it/docs/configuration"><b>Configuration</b></a><br><sub>modelli, TDD, isolamento</sub></td>
-</tr>
-</table>
+- 🧠 [**Core concepts**](https://trailhead.marcomigozzi.it/docs/concepts): mappe, frontier, fog, ancore
+- 🔄 [**Workflow**](https://trailhead.marcomigozzi.it/docs/workflow): il ciclo di vita e un esempio completo
+- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): tutti i 24 verbi
+- 👥 [**Working as a team**](https://trailhead.marcomigozzi.it/docs/teamwork): prenotazione, isolamento, cattura dalla CI
+- 🎨 [**Design mockups**](https://trailhead.marcomigozzi.it/docs/design): vederlo prima di costruirlo
+- ⚙️ [**Configuration**](https://trailhead.marcomigozzi.it/docs/configuration): modelli, TDD, isolamento
 
 <br>
 
