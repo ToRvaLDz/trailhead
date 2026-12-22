@@ -20,7 +20,7 @@ const helperJson = (route, agent, alias) => JSON.stringify({ route, agent, model
 // Chiamata all'helper e suo risultato: due righe dello stream.
 const helper = (key, out, o = {}) => {
   const id = `h${++seq}`;
-  const cmd = o.cmd || `node /x/plugins/trailhead/hooks/lib/model-route.js ${key} --session claude-sonnet-5-5 /tmp/p`;
+  const cmd = o.cmd || `node /x/plugins/trailhead/hooks/lib/model-route.js ${key} --session claude-sonnet-5-6 /tmp/p`;
   return [assistant({ type: 'tool_use', id, name: 'Bash', input: { command: cmd } }), result(id, out, o.asArray)].join('\n');
 };
 const dispatchOf = (step, o = {}) => [
@@ -38,7 +38,7 @@ const inlineOf = (step, o = {}) => [
     line({ type: 'result', subtype: 'success', is_error: false, result: 'done' })].join('\n');
   const p = parseStream(s);
   ok('parse: one helper call with its key, session and parsed JSON', p.helperCalls.length === 1 && p.helperCalls[0].key === 'plan' &&
-    p.helperCalls[0].session === 'claude-sonnet-5-5' && p.helperCalls[0].json && p.helperCalls[0].json.route === 'dispatch');
+    p.helperCalls[0].session === 'claude-sonnet-5-6' && p.helperCalls[0].json && p.helperCalls[0].json.route === 'dispatch');
   ok('parse: one spawn with subagent_type and model', p.spawns.length === 1 && p.spawns[0].subagentType === 'trailhead:trailhead-plan' && p.spawns[0].model === 'opus');
   ok('parse: the helper call precedes the spawn', p.helperCalls[0].order < p.spawns[0].order);
   ok('parse: no inline marker, no auth error', p.inlineMarkers.length === 0 && !p.authError);
@@ -114,9 +114,9 @@ const inlineOf = (step, o = {}) => [
   ok('STEPS: the 8 steps', JSON.stringify(Object.keys(STEPS)) === JSON.stringify(['plan', 'execute', 'fix', 'review', 'verify', 'research', 'debug', 'codebase-map']));
   ok('STEPS: fix routes on execute and spawns trailhead-fix', STEPS.fix.key === 'execute' && STEPS.fix.agent === 'trailhead-fix');
   ok('STEPS: agents', STEPS.execute.agent === 'trailhead-executor' && STEPS.review.agent === 'trailhead-code-review' && STEPS['codebase-map'].agent === 'trailhead-codebase-map');
-  ok('CONFIGS: D is opus, I is sonnet', CONFIGS.D.model === 'claude-opus-5-5' && CONFIGS.D.alias === 'opus' && CONFIGS.I.model === 'claude-sonnet-5-5' && CONFIGS.I.alias == null);
-  const cfg = projectConfig('claude-opus-5-5');
-  ok('projectConfig: every key pinned', ['plan', 'execute', 'research', 'review', 'debug', 'verify', 'codebase-map', 'grill'].every((k) => cfg.models[k] === 'claude-opus-5-5'));
+  ok('CONFIGS: D is opus, I is sonnet', CONFIGS.D.model === 'claude-opus-5-6' && CONFIGS.D.alias === 'opus' && CONFIGS.I.model === 'claude-sonnet-5-6' && CONFIGS.I.alias == null);
+  const cfg = projectConfig('claude-opus-5-6');
+  ok('projectConfig: every key pinned', ['plan', 'execute', 'research', 'review', 'debug', 'verify', 'codebase-map', 'grill'].every((k) => cfg.models[k] === 'claude-opus-5-6'));
   const prompt = buildPrompt('fix', '/tmp/proj', '/repo/skills');
   ok('buildPrompt: names the step, the root, the stop rule and the marker', prompt.includes('/tmp/proj') && prompt.includes('INLINE fix') && /do not run gh/i.test(prompt));
 }

@@ -15,8 +15,8 @@ let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 const throws = (fn) => { try { fn(); } catch (e) { return true; } return false; };
 const TIERS = loadTierIds('claude');
-const OPUS = 'claude-opus-5-5';
-const SONNET = 'claude-sonnet-5-5';
+const OPUS = 'claude-opus-5-6';
+const SONNET = 'claude-sonnet-5-6';
 
 const claude = (extra) => route({ key: 'grill', host: 'claude', models: {}, sessionModel: SONNET, subagents: true, tierIds: TIERS, ...extra });
 const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessionModel: 'gpt-5.6-terra', subagents: true, tierIds: TIERS, ...extra });
@@ -37,11 +37,11 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
   }
   const pinned = claude({ sessionModel: OPUS, models: { grill: 'claude-opus-5' } });
   ok('claude: a different opus version dispatches with the opus alias', pinned.route === 'dispatch' && pinned.alias === 'opus' && pinned.model === 'claude-opus-5');
-  ok('claude: a suffixed opus session + unset key -> dispatch', claude({ sessionModel: 'claude-opus-5-5[1m]' }).route === 'dispatch');
-  const sfx = claude({ sessionModel: 'claude-sonnet-5-5[1m]' });
+  ok('claude: a suffixed opus session + unset key -> dispatch', claude({ sessionModel: 'claude-opus-5-6[1m]' }).route === 'dispatch');
+  const sfx = claude({ sessionModel: 'claude-sonnet-5-6[1m]' });
   ok('claude: a suffixed sonnet session + unset key -> dispatch opus', sfx.route === 'dispatch' && sfx.model === OPUS && sfx.alias === 'opus');
   ok('claude: a suffixed configured id is stripped to the plain id', claude({ sessionModel: SONNET, models: { grill: `${SONNET}[1m]` } }).model === SONNET);
-  ok('claude: no subagents, suffixed session already on the model -> no suggestion', !claude({ subagents: false, sessionModel: 'claude-opus-5-5[1m]' }).suggest);
+  ok('claude: no subagents, suffixed session already on the model -> no suggestion', !claude({ subagents: false, sessionModel: 'claude-opus-5-6[1m]' }).suggest);
   const unk = claude({ models: { grill: 'my-custom-model' } });
   ok('claude: an unknown id that differs from the session -> inline with warning', unk.route === 'inline' && unk.warning === 'unknown-id');
   const unkEq = claude({ sessionModel: 'my-custom-model', models: { grill: 'my-custom-model' } });
@@ -54,7 +54,7 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
   ok('claude: no subagents -> inline with a suggestion of the resolved id', ns.route === 'inline' && ns.suggest === OPUS);
   ok('claude: no subagents and already on that model -> no suggestion', !claude({ subagents: false, sessionModel: OPUS }).suggest);
   ok('claude: no subagents and unknown session -> suggestion', claude({ subagents: false, sessionModel: 'unknown' }).suggest === OPUS);
-  ok('claude: alias families', familyAlias('claude-opus-5-5') === 'opus' && familyAlias('claude-sonnet-5') === 'sonnet' &&
+  ok('claude: alias families', familyAlias('claude-opus-5-6') === 'opus' && familyAlias('claude-sonnet-5') === 'sonnet' &&
     familyAlias('claude-haiku-4-5-20251001') === 'haiku' && familyAlias('claude-fable-5') === 'fable' && familyAlias('gpt-5.6-sol') === null);
   ok('claude: the config key for another activity uses its own Balanced tier',
     route({ key: 'codebase-map', host: 'claude', models: {}, sessionModel: OPUS, subagents: true, tierIds: TIERS }).model === TIERS.fast);

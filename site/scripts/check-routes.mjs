@@ -334,8 +334,8 @@ if (existsSync(configurationIndex)) {
   const rows = tableRows(configurationIndex);
   const hasRow = (pattern) => rows.some((row) => pattern.test(row));
   const tierRows = [
-    ['strong', 'claude-opus-5-5', 'gpt-5\\.6-sol', 'high'],
-    ['standard', 'claude-sonnet-5-5', 'gpt-5\\.6-terra', 'medium'],
+    ['strong', 'claude-opus-5-6', 'gpt-5\\.6-sol', 'high'],
+    ['standard', 'claude-sonnet-5-6', 'gpt-5\\.6-terra', 'medium'],
     ['fast', 'claude-haiku-5-5', 'gpt-5\\.6-luna', 'low'],
   ];
   for (const [tier, claude, codex, effort] of tierRows) {

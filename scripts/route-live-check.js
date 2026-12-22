@@ -22,7 +22,7 @@ const { spawn, spawnSync } = require('child_process');
 const REPO = path.resolve(__dirname, '..');
 const PLUGIN_DIR = path.join(REPO, 'plugins', 'trailhead');
 const SKILLS_DIR = path.join(PLUGIN_DIR, 'skills');
-const SESSION_MODEL = 'claude-sonnet-5-5';
+const SESSION_MODEL = 'claude-sonnet-5-6';
 const RUN_TIMEOUT_MS = 300000;
 const MAX_TURNS = '12';
 
@@ -42,8 +42,8 @@ const STEPS = Object.freeze({
 });
 
 const CONFIGS = Object.freeze({
-  D: { model: 'claude-opus-5-5', alias: 'opus' },
-  I: { model: 'claude-sonnet-5-5', alias: null },
+  D: { model: 'claude-opus-5-6', alias: 'opus' },
+  I: { model: 'claude-sonnet-5-6', alias: null },
 });
 const MODEL_KEYS = ['plan', 'execute', 'research', 'review', 'debug', 'verify', 'codebase-map', 'grill'];
 const SPAWN_TOOLS = new Set(['Agent', 'Task']);

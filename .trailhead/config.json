@@ -1,11 +1,11 @@
 {
   "ticket": { "language": "en" },
   "models": {
-    "plan": "claude-opus-5-5",
-    "execute": "claude-sonnet-5-5",
-    "research": "claude-sonnet-5-5",
-    "review": "claude-sonnet-5-5",
-    "debug": "claude-sonnet-5-5",
+    "plan": "claude-opus-5-6",
+    "execute": "claude-sonnet-5-6",
+    "research": "claude-sonnet-5-6",
+    "review": "claude-sonnet-5-6",
+    "debug": "claude-sonnet-5-6",
     "codebase-map": "claude-haiku-5-5",
     "codex": {
       "plan": { "model": "gpt-5.6-sol", "effort": "high" },

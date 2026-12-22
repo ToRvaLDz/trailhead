@@ -51,24 +51,24 @@ ok('currentEntry is the last history entry', cur.since === data.history[data.his
 // --- stalePins -------------------------------------------------------------
 ok('no models -> stalePins empty', stalePins({}, data).length === 0);
 ok('pins already equal to the new defaults -> stalePins empty',
-  stalePins({ models: { plan: 'claude-opus-5-5', execute: 'claude-sonnet-5-5' } }, data).length === 0);
+  stalePins({ models: { plan: 'claude-opus-5-6', execute: 'claude-sonnet-5-6' } }, data).length === 0);
 
 {
   const stale = stalePins({ models: { plan: 'claude-opus-4-8' } }, data);
   ok('stale strong pin detected', stale.length === 1 &&
-    stale[0].key === 'models.plan' && stale[0].from === 'claude-opus-4-8' && stale[0].to === 'claude-opus-5-5');
+    stale[0].key === 'models.plan' && stale[0].from === 'claude-opus-4-8' && stale[0].to === 'claude-opus-5-6');
 }
 
 {
   const stale = stalePins({ models: { execute: 'claude-sonnet-5' } }, data);
   ok('stale standard pin detected', stale.length === 1 &&
-    stale[0].key === 'models.execute' && stale[0].from === 'claude-sonnet-5' && stale[0].to === 'claude-sonnet-5-5');
+    stale[0].key === 'models.execute' && stale[0].from === 'claude-sonnet-5' && stale[0].to === 'claude-sonnet-5-6');
 }
 
 {
   const stale = stalePins({ models: { plan: 'claude-opus-5' } }, data);
   ok('a superseded id (not a former plain default) is flagged too', stale.length === 1 &&
-    stale[0].key === 'models.plan' && stale[0].from === 'claude-opus-5' && stale[0].to === 'claude-opus-5-5');
+    stale[0].key === 'models.plan' && stale[0].from === 'claude-opus-5' && stale[0].to === 'claude-opus-5-6');
 }
 
 {
@@ -100,11 +100,11 @@ ok('pins already equal to the new defaults -> stalePins empty',
 {
   const config = { other: 1, models: { plan: 'claude-opus-4-8', codex: { plan: { model: 'gpt-old', effort: 'high' } } } };
   const stale = [
-    { key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-5' },
+    { key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-6' },
     { key: 'models.codex.plan', from: 'gpt-old', to: 'gpt-new' },
   ];
   const next = applyUpdate(config, stale);
-  ok('applyUpdate replaces a claude string pin', next.models.plan === 'claude-opus-5-5');
+  ok('applyUpdate replaces a claude string pin', next.models.plan === 'claude-opus-5-6');
   ok('applyUpdate replaces only model in a codex {model, effort} pin, keeping effort',
     next.models.codex.plan.model === 'gpt-new' && next.models.codex.plan.effort === 'high');
   ok('applyUpdate does not mutate the input config',
@@ -122,7 +122,7 @@ ok('reviewOffer: no ack, no stale pins -> null',
 {
   const offer = reviewOffer({ config: { models: { plan: 'claude-opus-4-8' } }, data, ack: null });
   ok('reviewOffer notice mentions the since version', offer.notice.includes(cur.since));
-  ok('reviewOffer notice lists the stale key with -> arrow', offer.notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+  ok('reviewOffer notice lists the stale key with -> arrow', offer.notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
   ok('reviewNotice never contains an em-dash', !reviewNotice(offer.stale, cur.since).includes('—'));
   ok('reviewNotice no longer claims the offer will not reappear once acknowledged',
     !reviewNotice(offer.stale, cur.since).includes('This offer will not reappear once acknowledged.'));
@@ -194,7 +194,7 @@ ok('reviewOffer: no ack, no stale pins -> null',
   fs.writeFileSync(path.join(tmp, '.trailhead', 'config.json'), JSON.stringify({ models: { plan: 'claude-opus-4-8' } }));
 
   const out = execFileSync('node', [LIB_PATH, 'check', tmp], { encoding: 'utf8' });
-  ok('CLI check prints the notice to stdout', out.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+  ok('CLI check prints the notice to stdout', out.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
   ok('CLI check writes no ack file', !fs.existsSync(path.join(tmp, '.trailhead', 'model-defaults-ack')));
 
   const ackOut = execFileSync('node', [LIB_PATH, 'ack', tmp], { encoding: 'utf8' });
@@ -265,8 +265,8 @@ ok('isNextBump rejects skipped bumps of 0.11.1',
 
 // --- default fast Haiku 5.5 dalla 0.12.0 -----------------------------------
 ok('current claude fast default is claude-haiku-5-5', cur.claude.fast === 'claude-haiku-5-5');
-ok('current opus/sonnet and codex tiers are unchanged',
-  cur.claude.strong === 'claude-opus-5-5' && cur.claude.standard === 'claude-sonnet-5-5' &&
+ok('current opus/sonnet defaults are 5.6, codex tiers unchanged',
+  cur.claude.strong === 'claude-opus-5-6' && cur.claude.standard === 'claude-sonnet-5-6' &&
   cur.codex.strong === 'gpt-5.6-sol' && cur.codex.standard === 'gpt-5.6-terra' && cur.codex.fast === 'gpt-5.6-luna');
 
 for (const old of ['claude-haiku-4-5-20251001', 'claude-haiku-4-5']) {
@@ -280,10 +280,10 @@ ok('claude-haiku-5-5 itself is not stale',
 {
   const config = { models: { 'codebase-map': 'claude-haiku-4-5-20251001' } };
   const offer = reviewOffer({ config, data, ack: '0.11.0' });
-  ok('reviewOffer: ack 0.11.0 with a Haiku 4.5 pin -> offer naming 0.12.0 and the line',
-    offer !== null && offer.notice.includes('0.12.0') &&
+  ok('reviewOffer: ack 0.11.0 with a Haiku 4.5 pin -> offer naming the current since and the line',
+    offer !== null && offer.notice.includes(cur.since) &&
     offer.notice.includes('models.codebase-map: claude-haiku-4-5-20251001 -> claude-haiku-5-5'));
-  ok('reviewOffer: ack 0.12.0 with a Haiku 4.5 pin -> null', reviewOffer({ config, data, ack: '0.12.0' }) === null);
+  ok('reviewOffer: current ack with a Haiku 4.5 pin -> null', reviewOffer({ config, data, ack: cur.since }) === null);
 }
 
 {
@@ -297,22 +297,33 @@ ok('claude-haiku-5-5 itself is not stale',
       `models.codebase-map: claude-haiku-4-5-20251001 -> claude-haiku-5-5 (new default; from the project config, ${cfgPath})`));
 }
 
+// --- default Opus 5.6 e Sonnet 5.6 dalla 0.25.0 ------------------------------
+{
+  const config = { models: { plan: 'claude-opus-5-5', execute: 'claude-sonnet-5-5', 'codebase-map': 'claude-haiku-5-5' } };
+  const offer = reviewOffer({ config, data, ack: '0.12.0' });
+  ok('reviewOffer: ack 0.12.0 with Opus/Sonnet 5.5 pins -> offer naming 0.25.0 and both lines',
+    offer !== null && offer.stale.length === 2 && offer.notice.includes('0.25.0') &&
+    offer.notice.includes('models.plan: claude-opus-5-5 -> claude-opus-5-6') &&
+    offer.notice.includes('models.execute: claude-sonnet-5-5 -> claude-sonnet-5-6'));
+  ok('reviewOffer: ack 0.25.0 with 5.5 pins kept -> null', reviewOffer({ config, data, ack: '0.25.0' }) === null);
+}
+
 // --- #323: i pin grill sono valutati come ogni altra chiave (caratterizzazione) ---
 {
   const config = { models: { grill: 'claude-opus-5', codex: { grill: { model: 'gpt-5.5-sol', effort: 'high' } } } };
   const stale = stalePins(config, data);
   ok('stale models.grill pin is flagged and updated to the strong default',
-    stale.some((s) => s.key === 'models.grill' && s.from === 'claude-opus-5' && s.to === 'claude-opus-5-5'));
+    stale.some((s) => s.key === 'models.grill' && s.from === 'claude-opus-5' && s.to === 'claude-opus-5-6'));
   const next = applyUpdate({ models: { grill: 'claude-opus-5' } }, stalePins({ models: { grill: 'claude-opus-5' } }, data));
-  ok('applyUpdate rewrites models.grill', next.models.grill === 'claude-opus-5-5');
+  ok('applyUpdate rewrites models.grill', next.models.grill === 'claude-opus-5-6');
   const codexStale = stalePins({ models: { codex: { grill: { model: 'gpt-5.6-terra', effort: 'high' } } } }, data);
   ok('models.codex.grill at the current default is not flagged', codexStale.length === 0);
 }
 
 // --- #323: una config senza grill (chiave nata dopo) non genera nulla per grill ---
 {
-  const sevenOld = { plan: 'claude-opus-5-5', execute: 'claude-sonnet-5-5', research: 'claude-sonnet-5-5', review: 'claude-sonnet-5-5',
-    debug: 'claude-sonnet-5-5', verify: 'claude-sonnet-5-5', 'codebase-map': 'claude-haiku-5-5',
+  const sevenOld = { plan: 'claude-opus-5-6', execute: 'claude-sonnet-5-6', research: 'claude-sonnet-5-6', review: 'claude-sonnet-5-6',
+    debug: 'claude-sonnet-5-6', verify: 'claude-sonnet-5-6', 'codebase-map': 'claude-haiku-5-5',
     codex: { plan: { model: 'gpt-5.6-sol', effort: 'high' }, execute: 'gpt-5.6-terra' } };
   const cfg = { models: sevenOld };
   ok('seven old keys and no grill: no stale pin names grill', stalePins(cfg, data).every((s) => !/grill/.test(s.key)));
@@ -434,7 +445,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
 
   const notice = check(projectDir);
   ok('check(): a project with an empty config still flags a stale global pin',
-    typeof notice === 'string' && notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+    typeof notice === 'string' && notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
   ok('check(): the stale global pin line is tagged with the global config path',
     notice.includes(path.join(globalDir, 'trailhead', 'config.json')));
 
@@ -450,7 +461,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
 
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-proj-override-'));
   fs.mkdirSync(path.join(projectDir, '.trailhead'));
-  fs.writeFileSync(path.join(projectDir, '.trailhead', 'config.json'), JSON.stringify({ models: { plan: 'claude-opus-5-5' } }));
+  fs.writeFileSync(path.join(projectDir, '.trailhead', 'config.json'), JSON.stringify({ models: { plan: 'claude-opus-5-6' } }));
 
   ok('check(): a project pin overriding a stale global pin is not flagged', check(projectDir) === null);
 
@@ -468,7 +479,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
 
   const notice = check(noProjDir);
   ok('check(): no project above cwd but a global config exists -> a notice',
-    typeof notice === 'string' && notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+    typeof notice === 'string' && notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
   ok('check(): the global-only case writes nothing', !fs.existsSync(path.join(globalDir, 'trailhead', 'model-defaults-ack')));
 
   const ackResult = ack(noProjDir);
@@ -493,7 +504,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
 
   const notice = check(projectDir);
   ok('check(): a malformed global config does not block the project review',
-    typeof notice === 'string' && notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+    typeof notice === 'string' && notice.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
 
   process.env.CLAUDE_CONFIG_DIR = savedEnv;
 }
@@ -513,9 +524,9 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
   const globalConfigPath = path.join(globalDir, 'trailhead', 'config.json');
   const projectConfigPath = path.join(projectDir, '.trailhead', 'config.json');
   ok('check(): mixed sources - the global stale key is tagged with the global config path',
-    notice.includes(`models.plan: claude-opus-4-8 -> claude-opus-5-5 (new default; from the global config, ${globalConfigPath})`));
+    notice.includes(`models.plan: claude-opus-4-8 -> claude-opus-5-6 (new default; from the global config, ${globalConfigPath})`));
   ok('check(): mixed sources - the project stale key is tagged with the project config path',
-    notice.includes(`models.execute: claude-sonnet-5 -> claude-sonnet-5-5 (new default; from the project config, ${projectConfigPath})`));
+    notice.includes(`models.execute: claude-sonnet-5 -> claude-sonnet-5-6 (new default; from the project config, ${projectConfigPath})`));
 
   process.env.CLAUDE_CONFIG_DIR = savedEnv;
 }
@@ -533,7 +544,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
     env: { ...process.env, CLAUDE_CONFIG_DIR: globalDir },
   });
   ok('CLI check with CLAUDE_CONFIG_DIR set flags a global-only stale pin',
-    out.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+    out.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
 
   const ackOut = execFileSync('node', [LIB_PATH, 'ack', noProjDir], {
     encoding: 'utf8',
@@ -545,7 +556,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
 
 // --- host-aware command form e global config (Codex) --------------------
 {
-  const stale = [{ key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-5' }];
+  const stale = [{ key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-6' }];
   const codexNotice = reviewNotice(stale, cur.since, 'codex');
   const claudeNotice = reviewNotice(stale, cur.since, 'claude');
   ok('reviewNotice(codex) names $trailhead config', codexNotice.includes('open $trailhead config'));
@@ -573,7 +584,7 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
     encoding: 'utf8',
     env: { ...process.env, CLAUDE_CONFIG_DIR: BASE_CONFIG_DIR, CODEX_HOME: '' },
   });
-  ok('Codex path: check() honours <codexHome>/trailhead/config.json', out.includes('models.plan: claude-opus-4-8 -> claude-opus-5-5'));
+  ok('Codex path: check() honours <codexHome>/trailhead/config.json', out.includes('models.plan: claude-opus-4-8 -> claude-opus-5-6'));
   ok('Codex path: the notice offers $trailhead config', out.includes('open $trailhead config'));
   ok('Codex path: the notice never names /trailhead:', !out.includes('/trailhead:'));
   ok('Codex path: the notice tags the Codex global config path',
