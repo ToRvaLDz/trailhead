@@ -26,7 +26,7 @@ The statusline step offers to install trailhead's Claude Code status bar: one li
 | Key | Values (default **bold**) | Effect |
 |---|---|---|
 | `ticket.language` | an ISO 639-1 code (**`en`**) | the language trailhead writes its GitHub prose & commit descriptions in, decoupled from the language it converses in |
-| `models.{plan,execute,research,review,debug,verify,codebase-map,grill}` | a full versioned model id (**the Balanced profile's tier default**) | which model runs each activity; `plan` and `execute` are always set separately. Set a key to `inherit session` to use the session model instead; see [Models](#models) |
+| `models.{plan,execute,research,review,debug,verify,codebase-map,grill}` | a full versioned model id, or `{model, effort}` (**the Balanced profile's tier default**) | which model runs each activity, and optionally its [reasoning effort](#reasoning-effort); `plan` and `execute` are always set separately. Set a key to `inherit session` to use the session model instead; see [Models](#models) |
 | `models.codex.{plan,execute,research,review,debug,verify,codebase-map,grill}` | an OpenAI model id, or `{model, effort}` (**inherit session**) | the same per-activity split on Codex, which cannot run Claude ids; see [Models](#models) |
 | `design` | **`disk`** \| `artifacts` \| `stitch` | where UI mockups go: local throwaway HTML, a Design canvas **Artifact** on claude.ai (Claude Code only), or Google Stitch (cross-host, via the Stitch MCP). The legacy `claude.ai/design` value is read as `artifacts` |
 | `design.project` | canvas Artifact URL / Stitch project id | `artifacts` and `stitch` only: the canvas or Stitch project the mockups land on; set at the first UI screen (pick, paste or create), not by hand. A leftover claude.ai/design project is not reused |
@@ -80,7 +80,7 @@ Rather than pinning ids by hand, trailhead thinks in three tiers and resolves ea
 | standard | `claude-sonnet-5-6` | `gpt-5.6-terra`, effort `medium` |
 | fast | `claude-haiku-5-5` | `gpt-5.6-luna`, effort `low` |
 
-Claude keys take an id only. Codex keys take a bare OpenAI model id or a `{model, effort}` pair, where the effort is projected as the model's reasoning effort. Always store a full versioned id, never a bare `opus` or `sonnet`.
+Every key takes a bare model id or a `{model, effort}` pair (see [Reasoning effort](#reasoning-effort)). Always store a full versioned id, never a bare `opus` or `sonnet`.
 
 ### Profiles
 
@@ -102,6 +102,23 @@ Example config file (the same shape works for the project `.trailhead/config.jso
 { "ticket": { "language": "en" }, "models": { "plan": "claude-opus-5-6", "execute": "claude-sonnet-5-6" }, "tdd": "seams", "acceptance": { "browser": "auto" } }
 ```
 
+### Reasoning effort
+
+Pair a model with an effort to make one step think harder, or less, than the rest:
+
+```json
+{ "models": { "plan": { "model": "claude-opus-5-6", "effort": "high" }, "review": { "effort": "high" } } }
+```
+
+- **On Claude Code** the levels are `low`, `medium`, `high`, `xhigh` and `max`. The effort is passed when the step's agent starts, which needs Claude Code 2.1.292 or later. An unknown level is ignored with a warning.
+- **With no effort set**, which is the default and what every profile leaves, Claude Code decides.
+- **An effort with no model** (`review` above) keeps that key on its Balanced default, so it still follows future defaults.
+- **`grill`** follows both the model and the effort of `plan` until you give it its own. The Fix step follows `execute`.
+- **A step that runs in your session** (`inherit session`) uses the session's effort, not this one.
+- **On Codex** the effort in `models.codex.*` is written into the installed agent as its reasoning effort, so re-run the installer after changing it.
+
+This is separate from the top-level `effort` key (`standard` or `lean`), which decides how many steps the engine runs.
+
 ### Pinned model review
 
 When a release moves a tier's default (for example strong went from Opus 5.5 to `claude-opus-5-6`), a key you pinned to the old default would silently stay behind. trailhead notices and offers a review:
@@ -109,7 +126,7 @@ When a release moves a tier's default (for example strong went from Opus 5.5 to 
 - **When it triggers.** A pinned `models.*` or `models.codex.*` id is older than the new default of the tier it belonged to. Unset keys already follow the new default and are never flagged; ids trailhead does not recognise (custom ones) are never flagged either.
 - **Where you see it.** At the start of a session, from the SessionStart hook (see [Hooks](/docs/hooks#session-start-update-check)) and again when a trailhead skill loads its config, once per session either way. On hosts without a hook bus the same check runs inline at session start.
 - **What it lists.** Each stale pin as `key: old -> new`, naming the config file it actually came from. The review looks at your effective config: the global file merged under the project file, the project winning key by key, so a stale pin inherited from the global file is flagged even in a project that pins nothing itself.
-- **Three choices.** Update (write the new ids; a Codex effort is left as it was), keep (change nothing; you are not asked again for these defaults), or open `/trailhead:config` (`$trailhead config` on Codex) to pick per key.
+- **Three choices.** Update (write the new ids; an effort is left as it was), keep (change nothing; you are not asked again for these defaults), or open `/trailhead:config` (`$trailhead config` on Codex) to pick per key.
 
 The check itself is read-only: showing the notice never records anything, so it keeps coming back until you actually answer one of the three choices. Only then is the answer recorded in `.trailhead/model-defaults-ack`, a gitignored file. If no project is found above the working directory, the review runs on the global config alone and its acknowledgement is stored next to it, in the `trailhead/model-defaults-ack` file under your config directory (`$CLAUDE_CONFIG_DIR`, default `~/.claude`, on Claude Code; the Codex home the skill is installed in on Codex).
 

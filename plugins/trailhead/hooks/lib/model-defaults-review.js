@@ -110,6 +110,10 @@ function evaluatePin(data, host, id, current) {
   return { from: id, to };
 }
 
+// L'id di un pin: la stringa nuda, o il campo model di { model, effort }.
+const pinModel = (raw) => (raw && typeof raw === 'object' ? raw.model : raw);
+const withModel = (raw, model) => (raw && typeof raw === 'object' ? { ...raw, model } : model);
+
 function stalePins(config, data) {
   const out = [];
   const current = currentEntry(data);
@@ -118,7 +122,7 @@ function stalePins(config, data) {
 
   for (const key of Object.keys(models)) {
     if (key === 'codex') continue;
-    const result = evaluatePin(data, 'claude', models[key], current);
+    const result = evaluatePin(data, 'claude', pinModel(models[key]), current);
     if (result) out.push({ key: `models.${key}`, from: result.from, to: result.to });
   }
 
@@ -126,9 +130,7 @@ function stalePins(config, data) {
   // se fosse assente, invece di iterare i suoi indici/caratteri.
   const codex = isPlainObject(models.codex) ? models.codex : {};
   for (const key of Object.keys(codex)) {
-    const raw = codex[key];
-    const id = raw && typeof raw === 'object' ? raw.model : raw;
-    const result = evaluatePin(data, 'codex', id, current);
+    const result = evaluatePin(data, 'codex', pinModel(codex[key]), current);
     if (result) out.push({ key: `models.codex.${key}`, from: result.from, to: result.to });
   }
 
@@ -143,11 +145,10 @@ function applyUpdate(config, stale) {
   for (const s of stale) {
     if (s.key.startsWith('models.codex.')) {
       const k = s.key.slice('models.codex.'.length);
-      const cur = next.models.codex[k];
-      next.models.codex[k] = cur && typeof cur === 'object' ? { ...cur, model: s.to } : s.to;
+      next.models.codex[k] = withModel(next.models.codex[k], s.to);
     } else {
       const k = s.key.slice('models.'.length);
-      next.models[k] = s.to;
+      next.models[k] = withModel(next.models[k], s.to);
     }
   }
   return next;
@@ -250,7 +251,7 @@ function reviewNotice(stale, since, host) {
     ...lines,
     '',
     'Offer the user, once, without blocking their current request, three choices:',
-    '1) update those keys to the new defaults (edit each key in the config file it comes from, with exactly the values above; keep any codex effort unchanged),',
+    '1) update those keys to the new defaults (edit each key in the config file it comes from, with exactly the values above; keep any effort unchanged),',
     '2) keep them as they are (nothing to do; trailhead will not ask again for these defaults once acknowledged),',
     `3) open ${commandForm(host, 'config')} to pick per key.`,
     'This offer reappears every time it is checked until acknowledged: run the ack instruction below only after the user has picked one of the three choices above.',

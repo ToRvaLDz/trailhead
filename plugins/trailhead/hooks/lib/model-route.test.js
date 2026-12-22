@@ -62,6 +62,34 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
     claude({ models: { codex: { grill: 'gpt-5.6-sol' } } }).model === OPUS);
 }
 
+// --- effort opzionale sui pin Claude: { model, effort } ---
+{
+  const plan = (pin, extra) => claude({ key: 'plan', models: { plan: pin }, ...extra });
+  const p = plan({ model: OPUS, effort: 'high' });
+  ok('claude effort: an object pin dispatches with its model and effort', p.route === 'dispatch' && p.model === OPUS && p.alias === 'opus' && p.effort === 'high' && p.warning === null);
+  ok('claude effort: a bare id pins no effort', plan(OPUS).effort === null && claude({}).effort === null);
+  ok('claude effort: every documented level is accepted', ['low', 'medium', 'high', 'xhigh', 'max'].every((e) => plan({ model: OPUS, effort: e }).effort === e));
+  ok('claude effort: spaces and case are normalised', plan({ model: OPUS, effort: ' High ' }).effort === 'high');
+  for (const bad of ['turbo', 3, {}]) {
+    const b = plan({ model: OPUS, effort: bad });
+    ok(`claude effort: ${JSON.stringify(bad)} still dispatches, without effort and with a warning`, b.route === 'dispatch' && b.effort === null && b.warning === 'unknown-effort');
+  }
+  ok('claude effort: a blank effort counts as unset', [null, '', undefined].every((e) => plan({ model: OPUS, effort: e }).effort === null && plan({ model: OPUS, effort: e }).warning === null));
+  const only = plan({ effort: 'high' });
+  ok('claude effort: with no model the Balanced default applies', only.route === 'dispatch' && only.model === TIERS.strong && only.effort === 'high');
+  const inh = plan({ model: 'inherit session', effort: 'high' });
+  ok('claude effort: inherit session stays inline, with no effort', inh.route === 'inline' && inh.effort === null);
+  const ns = plan({ model: OPUS, effort: 'high' }, { subagents: false });
+  ok('claude effort: no subagents -> inline, no effort', ns.route === 'inline' && ns.effort === null && ns.suggest === OPUS);
+  const g = claude({ models: { plan: { model: SONNET, effort: 'xhigh' } } });
+  ok('claude effort: grill unset follows the model and effort of plan', g.model === SONNET && g.effort === 'xhigh');
+  const ge = claude({ models: { plan: { model: SONNET, effort: 'xhigh' }, grill: { effort: 'low' } } });
+  ok('claude effort: a grill effort with no model keeps the plan model', ge.model === SONNET && ge.effort === 'low');
+  ok('claude effort: a bare grill id does not take the plan effort', claude({ models: { plan: { model: SONNET, effort: 'high' }, grill: OPUS } }).effort === null);
+  ok('claude effort: plan {effort} and grill unset -> plan Balanced default', claude({ models: { plan: { effort: 'high' } } }).model === TIERS.strong);
+  ok('codex: effort stays null, the projected TOML carries it', codex({ models: { codex: { grill: { model: 'gpt-5.6-sol', effort: 'high' } } } }).effort === null);
+}
+
 // --- #323: grill non impostato segue plan ---
 {
   const g = claude({ sessionModel: OPUS, models: { plan: SONNET } });
@@ -179,9 +207,9 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
   const run = (args) => spawnSync(process.execPath, [LIB, ...args], { encoding: 'utf8', env });
   const r = run(['grill', '--session', SONNET, proj]);
   const j = JSON.parse(r.stdout);
-  ok('cli: exit 0 and one JSON line with the six keys',
+  ok('cli: exit 0 and one JSON line with the seven keys',
     r.status === 0 && r.stdout.trim().split('\n').length === 1 &&
-    JSON.stringify(Object.keys(j)) === JSON.stringify(['route', 'agent', 'model', 'alias', 'suggest', 'warning']));
+    JSON.stringify(Object.keys(j)) === JSON.stringify(['route', 'agent', 'model', 'alias', 'effort', 'suggest', 'warning']));
   ok('cli: the project config wins over the global one key by key', j.route === 'dispatch' && j.model === 'claude-opus-5' && j.alias === 'opus' && j.agent === 'trailhead-grill');
   const g = JSON.parse(run(['grill', '--session', SONNET, tmp]).stdout);
   ok('cli: with no project above, the global config applies', g.route === 'dispatch' && g.model === 'claude-sonnet-5' && g.alias === 'sonnet');
@@ -194,6 +222,9 @@ const codex = (extra) => route({ key: 'grill', host: 'codex', models: {}, sessio
   ok('cli: --session-effort equal to the pinned effort -> inline', ce.route === 'inline');
   const cd = JSON.parse(run(['grill', '--session', 'gpt-5.6-sol', '--session-effort', 'medium', '--host', 'codex', proj]).stdout);
   ok('cli: a different --session-effort -> dispatch', cd.route === 'dispatch' && cd.agent === 'trailhead-grill');
+  fs.writeFileSync(path.join(proj, '.trailhead', 'config.json'), JSON.stringify({ models: { plan: { effort: 'high' } } }));
+  const lg = JSON.parse(run(['grill', '--session', SONNET, proj]).stdout);
+  ok('cli: a project plan with only an effort -> grill on the plan default, same effort', lg.route === 'dispatch' && lg.model === OPUS && lg.effort === 'high');
   for (const [name, args] of [
     ['a missing --session', ['grill', proj]],
     ['an empty --session', ['grill', '--session', '', proj]],

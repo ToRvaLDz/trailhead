@@ -36,6 +36,10 @@ const SECTION_NAME = 'Route every step through model-route.js';
   ok('A: Grilling keeps its own section', has('**Who runs a round**'));
   ok('A: route inline, suggest and warning', has('`route: inline`', '`suggest`', '`warning`'));
   ok('A: route dispatch uses agent and alias verbatim', has('`route: dispatch`', 'use its `agent` and `alias` verbatim'));
+  ok('A: the JSON line lists effort', has('{"route","agent","model","alias","effort","suggest","warning"}'));
+  ok('A: a non-null effort goes to the Agent effort parameter, a null one is not passed',
+    has('When `effort` is not null', "pass it as the `Agent` tool's `effort` parameter on every spawn", 'when it is null, pass no `effort`'));
+  ok('A: a warning is shown on either route, unknown-effort included', has('on either route', '`unknown-effort`'));
   ok('A: no hand decision', has('Never decide inline versus dispatch by hand', 'never read the config yourself'));
   ok('A: an unregistered agent runs inline', has('not registered', 'inline'));
   ok('A: the lean exception', has('accepted `lean` skip'));

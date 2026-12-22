@@ -12,7 +12,9 @@
 // CLI:
 //   node model-route.js <key> --session <id completo|unknown> [--session-effort <e>]
 //        [--host claude|codex] [--no-subagents] [<dir>]
-// Stampa una riga JSON {"route","agent","model","alias","suggest","warning"}.
+// Stampa una riga JSON {"route","agent","model","alias","effort","suggest","warning"}.
+// `effort` e' l'effort pinnato su Claude (`{ model, effort }`), solo su dispatch;
+// su Codex resta null: lo porta il TOML proiettato.
 // Exit 2 (errore JSON su stderr, niente su stdout) se manca --session o e'
 // vuoto, con un flag sconosciuto, un host o una chiave sconosciuti.
 
@@ -24,6 +26,7 @@ const { isInheritSession } = require('./inherit-session.js');
 const UNKNOWN_SESSION = 'unknown'; // valore riservato: non e' mai uguale a un id
 const HOSTS = ['claude', 'codex'];
 const ALIASES = ['opus', 'sonnet', 'haiku', 'fable'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // livelli accettati da Agent su Claude Code
 
 // Chiave -> nome dell'agent, per host. Su Codex i nomi sono quelli che la
 // proiezione TOML emette (codexAgentTomlPlan); su Claude quelli sotto agents/.
@@ -79,18 +82,35 @@ function loadTierIds(host) {
 const stripSuffix = (id) => (typeof id === 'string' ? id.replace(/\[[^\]]*\]\s*$/, '').trim() : id);
 
 const isUnset = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
-const result = (fields) => ({ route: 'inline', agent: null, model: null, alias: null, suggest: null, warning: null, ...fields });
+const result = (fields) => ({ route: 'inline', agent: null, model: null, alias: null, effort: null, suggest: null, warning: null, ...fields });
 
-// Grill non impostato segue plan (valore risolto di models.plan, o il default
-// Balanced di plan): ritorna { raw, tierKey } per la chiave data.
-function resolveRaw(source, key) {
-  const own = source ? source[key] : undefined;
-  if (key === 'grill' && isUnset(own)) return { raw: source ? source.plan : undefined, tierKey: 'plan' };
-  return { raw: own, tierKey: key };
+// Pin Codex per la chiave: un grill non impostato segue plan.
+function resolveCodexRaw(source, key) {
+  const own = source[key];
+  return key === 'grill' && isUnset(own) ? source.plan : own;
+}
+
+// Un pin Claude e' un id nudo oppure { model, effort }, ciascun campo facoltativo.
+const pinOf = (raw) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? { model: raw.model, effort: raw.effort } : { model: raw, effort: undefined });
+
+// Pin Claude risolto per la chiave: un grill senza modello usa quello di plan,
+// e anche il suo effort se non ne ha uno proprio.
+function resolveClaudePin(models, key) {
+  const own = pinOf(models ? models[key] : undefined);
+  if (key !== 'grill' || !isUnset(own.model)) return { ...own, tierKey: key };
+  const plan = pinOf(models ? models.plan : undefined);
+  return { model: plan.model, effort: isUnset(own.effort) ? plan.effort : own.effort, tierKey: 'plan' };
+}
+
+// Effort valido (normalizzato), oppure null con un avviso se il valore non e' un livello noto.
+function checkEffort(raw) {
+  if (isUnset(raw)) return { effort: null, warning: null };
+  const effort = typeof raw === 'string' ? raw.trim().toLowerCase() : null;
+  return EFFORTS.includes(effort) ? { effort, warning: null } : { effort: null, warning: 'unknown-effort' };
 }
 
 function routeClaude({ key, models, sessionModel, subagents, tierIds }) {
-  const { raw, tierKey } = resolveRaw(models, key);
+  const { model: raw, effort: rawEffort, tierKey } = resolveClaudePin(models, key);
   if (isInheritSession(raw)) return result({});
   const id = stripSuffix(isUnset(raw) ? (tierIds || {})[BALANCED[tierKey]] : raw);
   if (typeof id !== 'string' || id.trim() === '') return result({ warning: 'unknown-id' });
@@ -104,12 +124,12 @@ function routeClaude({ key, models, sessionModel, subagents, tierIds }) {
   // successivo rilegge). Solo `inherit session` resta inline per scelta.
   const alias = familyAlias(id);
   if (!alias) return result({ model: id, warning: sameAsSession ? null : 'unknown-id' });
-  return result({ route: 'dispatch', agent: AGENT_OF.claude[key], model: id, alias });
+  return result({ route: 'dispatch', agent: AGENT_OF.claude[key], model: id, alias, ...checkEffort(rawEffort) });
 }
 
 function routeCodex({ key, models, sessionModel, sessionEffort, subagents }) {
   const codexModels = models && models.codex && typeof models.codex === 'object' && !Array.isArray(models.codex) ? models.codex : {};
-  const { raw } = resolveRaw(codexModels, key);
+  const raw = resolveCodexRaw(codexModels, key);
   if (isUnset(raw) || isInheritSession(raw)) return result({});
   let pin = typeof raw === 'object' ? raw : { model: raw };
   if (typeof pin.model !== 'string' || pin.model.trim() === '') return result({});
@@ -200,7 +220,7 @@ function main(argv, io = {}) {
     stderr.write(`${JSON.stringify({ error: e.message })}\n`);
     return 2;
   }
-  stdout.write(`${JSON.stringify({ route: out.route, agent: out.agent, model: out.model, alias: out.alias, suggest: out.suggest, warning: out.warning })}\n`);
+  stdout.write(`${JSON.stringify({ route: out.route, agent: out.agent, model: out.model, alias: out.alias, effort: out.effort, suggest: out.suggest, warning: out.warning })}\n`);
   return 0;
 }
 

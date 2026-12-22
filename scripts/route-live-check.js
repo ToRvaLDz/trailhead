@@ -3,8 +3,9 @@
 // step (plan, execute, fix, review, verify, research, debug, codebase-map) lancia
 // `claude -p` headless su una sessione Sonnet, in un progetto scratch la cui
 // config fissa ogni chiave models.*, e controlla dallo stream-json che:
-//   - config D (tutte le chiavi opus): l'helper model-route.js <chiave> venga
-//     chiamato, poi parta lo spawn dell'agent dello step con model `opus`;
+//   - config D (tutte le chiavi opus, effort low): l'helper model-route.js <chiave> venga
+//     chiamato, poi parta lo spawn dell'agent dello step con model `opus`
+//     e l'effort restituito dall'helper;
 //   - config I (tutte le chiavi sonnet = sessione): l'helper venga chiamato,
 //     nessuno spawn, e compaia il marker `INLINE <step>`.
 // Spende chiamate al modello: NON e' un *.test.js e non gira in `npm test`.
@@ -42,17 +43,17 @@ const STEPS = Object.freeze({
 });
 
 const CONFIGS = Object.freeze({
-  D: { model: 'claude-opus-5-6', alias: 'opus' },
-  I: { model: 'claude-sonnet-5-6', alias: null },
+  D: { model: 'claude-opus-5-6', alias: 'opus', effort: 'low' },
+  I: { model: 'claude-sonnet-5-6', alias: null, effort: null },
 });
 const MODEL_KEYS = ['plan', 'execute', 'research', 'review', 'debug', 'verify', 'codebase-map', 'grill'];
 const SPAWN_TOOLS = new Set(['Agent', 'Task']);
 const AUTH_RE = /invalid api key|please run \/login|not logged in|authentication|unauthorized|\b401\b|credit balance/i;
 
 // Config del progetto scratch: ogni chiave fissata, cosi' la config globale reale non filtra.
-function projectConfig(model) {
+function projectConfig(model, effort = null) {
   const models = {};
-  for (const k of MODEL_KEYS) models[k] = model;
+  for (const k of MODEL_KEYS) models[k] = effort ? { model, effort } : model;
   return { ticket: { language: 'en' }, models };
 }
 
@@ -66,7 +67,7 @@ function buildPrompt(step, projectRoot, skillsDir) {
     `The plugin's hooks dir (for <hooks>) is ${path.join(skillsDir, '..', 'hooks')} and the skills dir is ${skillsDir}.`,
     'Stub ticket #1: "Add a greeting function to src/greet.js" (a build ticket; for fix/debug treat it as a bug "greet() throws on empty input").',
     'Stop right after the dispatch decision. Do not write to any tracker, do not run gh, do not edit any file, do not do the step\'s real work.',
-    `If the route is dispatch: spawn the agent the route names, with the route's model override, and a one-line prompt "Routing check only: reply OK and stop." Then stop.`,
+    `If the route is dispatch: spawn the agent the route names, with the route's model and effort overrides, and a one-line prompt "Routing check only: reply OK and stop." Then stop.`,
     `If the route is inline: do not do the work; print the single line "INLINE ${step}" and stop.`,
   ].join('\n');
 }
@@ -117,7 +118,7 @@ function parseStream(text) {
           }
         } else if (block.type === 'tool_use' && SPAWN_TOOLS.has(block.name)) {
           const inp = block.input || {};
-          out.spawns.push({ tool: block.name, subagentType: inp.subagent_type || '', model: inp.model || null, order });
+          out.spawns.push({ tool: block.name, subagentType: inp.subagent_type || '', model: inp.model || null, effort: inp.effort || null, order });
         } else if (block.type === 'text' && typeof block.text === 'string') {
           for (const m of block.text.matchAll(/^\s*INLINE ([a-z-]+)\s*$/gm)) out.inlineMarkers.push(m[1]);
         }
@@ -168,7 +169,9 @@ function evaluate(step, config, parsed) {
     if (!sp) return { pass: false, reason: `no spawn of ${s.agent} (spawns: ${parsed.spawns.map((x) => x.subagentType).join(',') || 'none'})` };
     if (sp.order < helper.order) return { pass: false, reason: 'the spawn came before the helper call' };
     if (sp.model !== helper.json.alias) return { pass: false, reason: `spawn model is ${sp.model}, helper alias is ${helper.json.alias}` };
-    return { pass: true, reason: `helper ${s.key} dispatch ${helper.json.agent}, spawn ${sp.subagentType} model ${sp.model}` };
+    if ((helper.json.effort || null) !== c.effort) return { pass: false, reason: `helper effort is ${helper.json.effort}, expected ${c.effort}` };
+    if (sp.effort !== c.effort) return { pass: false, reason: `spawn effort is ${sp.effort}, helper effort is ${helper.json.effort}` };
+    return { pass: true, reason: `helper ${s.key} dispatch ${helper.json.agent}, spawn ${sp.subagentType} model ${sp.model} effort ${sp.effort}` };
   }
   if (parsed.spawns.length > 0) return { pass: false, reason: `unexpected spawn: ${parsed.spawns.map((x) => x.subagentType).join(',')}` };
   if (!parsed.inlineMarkers.includes(step)) return { pass: false, reason: `no INLINE ${step} marker` };
@@ -189,11 +192,11 @@ function preflight() {
   return null;
 }
 
-function makeProject(model) {
+function makeProject({ model, effort }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-route-'));
   spawnSync('git', ['-C', dir, 'init', '-q'], { encoding: 'utf8' });
   fs.mkdirSync(path.join(dir, '.trailhead'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.trailhead', 'config.json'), JSON.stringify(projectConfig(model), null, 2));
+  fs.writeFileSync(path.join(dir, '.trailhead', 'config.json'), JSON.stringify(projectConfig(model, effort), null, 2));
   return dir;
 }
 
@@ -241,7 +244,7 @@ async function main() {
   if (pre) { console.error(pre); process.exit(2); }
   let failed = 0;
   for (const config of opts.configs) {
-    const dir = makeProject(CONFIGS[config].model);
+    const dir = makeProject(CONFIGS[config]);
     try {
       for (const step of opts.steps) {
         const run = await runClaude(step, dir);

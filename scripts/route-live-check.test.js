@@ -16,7 +16,7 @@ const text = (t) => ({ type: 'text', text: t });
 const spawnUse = (name, input) => ({ type: 'tool_use', id: `s${++seq}`, name, input });
 // Risultato di un tool: content stringa oppure array di blocchi text, come nello stream reale.
 const result = (id, body, asArray) => line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: asArray ? [{ type: 'text', text: body }] : body }] } });
-const helperJson = (route, agent, alias) => JSON.stringify({ route, agent, model: 'claude-x', alias, suggest: null, warning: null });
+const helperJson = (route, agent, alias, effort = 'low') => JSON.stringify({ route, agent, model: 'claude-x', alias, effort, suggest: null, warning: null });
 // Chiamata all'helper e suo risultato: due righe dello stream.
 const helper = (key, out, o = {}) => {
   const id = `h${++seq}`;
@@ -25,7 +25,7 @@ const helper = (key, out, o = {}) => {
 };
 const dispatchOf = (step, o = {}) => [
   helper(STEPS[step].key, helperJson('dispatch', o.helperAgent || STEPS[step].helperAgent || STEPS[step].agent, o.alias || 'opus'), o),
-  assistant(spawnUse('Agent', { subagent_type: `trailhead:${o.spawnAgent || STEPS[step].agent}`, model: o.model || 'opus', prompt: 'OK' })),
+  assistant(spawnUse('Agent', { subagent_type: `trailhead:${o.spawnAgent || STEPS[step].agent}`, model: o.model || 'opus', effort: 'effort' in o ? o.effort : 'low', prompt: 'OK' })),
 ].join('\n');
 const inlineOf = (step, o = {}) => [
   helper(STEPS[step].key, helperJson(o.route || 'inline', STEPS[step].agent, null), o),
@@ -48,6 +48,7 @@ const inlineOf = (step, o = {}) => [
   ok('evaluate D plan: fail when the spawn agent is wrong', !evaluate('plan', 'D', parseStream(dispatchOf('plan', { spawnAgent: 'trailhead-debug' }))).pass);
   ok('evaluate D plan: fail when the helper named another agent', !evaluate('plan', 'D', parseStream(dispatchOf('plan', { helperAgent: 'trailhead-debug' }))).pass);
   ok('evaluate D plan: fail when the helper alias differs from the spawn model', !evaluate('plan', 'D', parseStream(dispatchOf('plan', { alias: 'sonnet' }))).pass);
+  ok('evaluate D plan: fail when the spawn drops the effort', !evaluate('plan', 'D', parseStream(dispatchOf('plan', { effort: undefined }))).pass);
   ok('evaluate D plan: the tool_result as an array of text blocks passes', evaluate('plan', 'D', parseStream(dispatchOf('plan', { asArray: true }))).pass);
 }
 
@@ -59,7 +60,7 @@ const inlineOf = (step, o = {}) => [
   ok('evaluate D execute: a spawn of trailhead-fix fails', !evaluate('execute', 'D', parseStream(dispatchOf('execute', { spawnAgent: 'trailhead-fix' }))).pass);
   ok('evaluate D execute: passes', evaluate('execute', 'D', parseStream(dispatchOf('execute'))).pass);
   const taskTool = [helper('review', helperJson('dispatch', 'trailhead-code-review', 'opus')),
-    assistant(spawnUse('Task', { subagent_type: 'trailhead-code-review', model: 'opus' }))].join('\n');
+    assistant(spawnUse('Task', { subagent_type: 'trailhead-code-review', model: 'opus', effort: 'low' }))].join('\n');
   ok('parse: Task counts as a spawn', parseStream(taskTool).spawns.length === 1 && evaluate('review', 'D', parseStream(taskTool)).pass);
 }
 
@@ -117,6 +118,7 @@ const inlineOf = (step, o = {}) => [
   ok('CONFIGS: D is opus, I is sonnet', CONFIGS.D.model === 'claude-opus-5-6' && CONFIGS.D.alias === 'opus' && CONFIGS.I.model === 'claude-sonnet-5-6' && CONFIGS.I.alias == null);
   const cfg = projectConfig('claude-opus-5-6');
   ok('projectConfig: every key pinned', ['plan', 'execute', 'research', 'review', 'debug', 'verify', 'codebase-map', 'grill'].every((k) => cfg.models[k] === 'claude-opus-5-6'));
+  ok('projectConfig: an effort makes object pins', projectConfig('m', 'low').models.plan.effort === 'low' && projectConfig('m', 'low').models.plan.model === 'm');
   const prompt = buildPrompt('fix', '/tmp/proj', '/repo/skills');
   ok('buildPrompt: names the step, the root, the stop rule and the marker', prompt.includes('/tmp/proj') && prompt.includes('INLINE fix') && /do not run gh/i.test(prompt));
 }

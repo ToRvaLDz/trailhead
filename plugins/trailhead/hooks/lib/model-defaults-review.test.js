@@ -308,6 +308,17 @@ ok('claude-haiku-5-5 itself is not stale',
   ok('reviewOffer: ack 0.25.0 with 5.5 pins kept -> null', reviewOffer({ config, data, ack: '0.25.0' }) === null);
 }
 
+// --- pin Claude a oggetto { model, effort } ------------------------------------
+{
+  const config = { models: { plan: { model: 'claude-opus-5-5', effort: 'high' }, review: { effort: 'high' }, verify: { model: 'inherit session', effort: 'high' } } };
+  const stale = stalePins(config, data);
+  ok('a stale claude {model, effort} pin is detected on the model field', stale.length === 1 &&
+    stale[0].key === 'models.plan' && stale[0].from === 'claude-opus-5-5' && stale[0].to === 'claude-opus-5-6');
+  const next = applyUpdate(config, stale);
+  ok('applyUpdate replaces only the model of a claude {model, effort} pin',
+    next.models.plan.model === 'claude-opus-5-6' && next.models.plan.effort === 'high' && config.models.plan.model === 'claude-opus-5-5');
+}
+
 // --- #323: i pin grill sono valutati come ogni altra chiave (caratterizzazione) ---
 {
   const config = { models: { grill: 'claude-opus-5', codex: { grill: { model: 'gpt-5.5-sol', effort: 'high' } } } };
