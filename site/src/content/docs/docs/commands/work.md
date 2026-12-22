@@ -100,7 +100,7 @@ Checkpoint the ticket in play so anyone can resume it.
 **What it does**
 
 1. Commits any work in progress as atomic commits so nothing is stranded.
-2. Posts a `PAUSED` checkpoint: what is done, the exact next step, and local state (branch, the worktree or clone path under isolation, how to run it), then adds the `trailhead:paused` label so the ticket shows under `Paused` on every surface (panel, map, whiteboard, dashboard). A paused ticket is off the frontier until resumed: bare `/trailhead:work` never picks it, `/trailhead:resume` (or an explicit `work <n>` / `quick <n>`) takes it back.
+2. Posts a `PAUSED` checkpoint: what is done, the exact next step, local state (branch, the worktree or clone path under isolation, how to run it), and the commit the work stands on along with the trunk commit it started from, then adds the `trailhead:paused` label so the ticket shows under `Paused` on every surface (panel, map, whiteboard, dashboard). A paused ticket is off the frontier until resumed: bare `/trailhead:work` never picks it, `/trailhead:resume` (or an explicit `work <n>` / `quick <n>`) takes it back.
 3. Keeps your claim if you will return soon, or releases it (unassigns) if the pause is open-ended so someone else can take over. Either way the session's lock is released, so another of your sessions can resume the ticket without a question. If another session has taken the ticket over meanwhile, the pause posts nothing and tells you.
 4. Refreshes the dashboard if the paused ticket is a whiteboard quick whose refresh was still deferred.
 
@@ -136,6 +136,7 @@ Resume a paused ticket from its checkpoint.
 1. Reads the ticket's latest `PAUSED` checkpoint and the `DISCUSS` and `PLAN` comments above it.
 2. Picks up at the recorded next step. If another of your sessions holds the ticket, it asks first: leave it, or take it over. A released ticket can be resumed by anyone; a still-claimed one only by its owner. Once the claim is confirmed it removes the `trailhead:paused` label (a refused resume leaves the ticket paused); a `work` or `quick` claim of a paused ticket drops it too.
 3. Under `worktree` or `clone` isolation, re-enters the workspace recorded in the checkpoint.
+4. Checks what landed since the pause, before editing anything. Unrelated commits get one line. If commits touched the files the plan names, it says what is already done and which commits changed what; if the next step no longer holds, it plans again. It asks no question, under `auto` too. A checkpoint with no recorded commit (an older one, or one rebuilt after a crash) or a rewritten branch skips the check and says so.
 
 **What it writes**
 
