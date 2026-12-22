@@ -2,6 +2,19 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.26.0 (2026-12-22)
+
+### Why
+You can now decide how hard each step thinks on Claude models, for example more on planning and review and less on the rest. Until now only Codex had this setting.
+
+### Added
+- **Reasoning effort per step on Claude Code.** A `models.*` key takes a bare model id or `{"model": "<id>", "effort": "<level>"}`, with `low`, `medium`, `high`, `xhigh` or `max`. An effort with no model keeps the step on its default model. `grill` follows the effort of `plan` until it has its own, and Fix follows `execute`. The Manual path of `/trailhead:config` asks for it. It needs Claude Code 2.1.292 or later.
+
+### Changed
+- **Pinned-model review.** It also recognises Claude keys written as `{model, effort}`, and updating one leaves its effort as it was.
+
+With no effort set, nothing changes: Claude Code picks the level, and the High, Balanced and Low profiles set none. An unknown level never stops a step: it runs without the effort and trailhead warns you once.
+
 ## 0.25.0 (2026-12-22)
 
 ### Why
