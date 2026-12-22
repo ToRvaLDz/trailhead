@@ -16,6 +16,8 @@ Each ticket carries a type label; each type has its own way of being resolved. E
 
 For a `build` or a `bug`, the code review also checks the tests that existed before the ticket. If the ticket loosened, skipped or deleted one and neither the ticket nor the plan says why, the review reports it, and it blocks the ticket when that behaviour was not meant to change.
 
+It also compares the files the ticket changed with the ones its plan named. A file the plan never mentioned is reported, unless the plan needed that change or a project convention explains it, and it blocks the ticket when it changes behaviour nobody asked to change.
+
 ## Two rules of thumb
 
 - Build tickets never auto-grill: on blocking ambiguity the skill stops and asks.

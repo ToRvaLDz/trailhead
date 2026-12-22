@@ -2,6 +2,23 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.25.0 (2026-12-22)
+
+### Why
+Anthropic released Claude Opus 5.6 and Sonnet 5.6 at the same prices as the 5.5 models, so trailhead now uses them by default. Claude Code is turning its advisor off from 2027-01-05, so trailhead no longer recommends it. The review also points out files a ticket changed that its plan never mentioned.
+
+### Changed
+- **Opus 5.6 and Sonnet 5.6 by default.** The strong model tier now resolves to `claude-opus-5-6` and the standard tier to `claude-sonnet-5-6`. The High, Balanced and Low profiles assign the same tiers as before, and Haiku 5.5 and the Codex models are unchanged. A config that pins an older default gets the pinned-model review offer, and the Manual menus offer the 5.6 and 5.5 versions, plus `claude-fable-5-2`.
+
+### Added
+- **Files outside the plan are reported (#445).** The code review lists the files a ticket's commits changed and reports those its plan never named, unless the plan needed that change or a project convention explains it. It is Critical when it changes behaviour the ticket did not ask to change. The executor declares such files in its report.
+
+### Removed
+- **Advisor pairing.** Claude Code has deprecated the advisor and turns it off from 2027-01-05. The Models step and the site no longer suggest it, and the executor, fix and debug agents no longer consult it. trailhead never changed your settings: if you set `advisorModel` yourself, you can remove it.
+
+### Docs
+- The README tables stack into one column, so they read well on a phone.
+
 ## 0.24.0 (2026-12-16)
 
 ### Why
