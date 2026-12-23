@@ -358,7 +358,11 @@ function move(run, o) {
   if (done.error) return done;
   const after = readMap(run, o.repo, o.map);
   if (after.error) return { ...after, ...done };
-  if (after.rows.map((r) => r.number).join() !== plan.order.join()) {
+  // Another session may add or close a ticket meanwhile: compare only the tickets in
+  // both, but every moved one must still be there.
+  const seen = after.rows.map((r) => r.number);
+  const kept = plan.order.filter((n) => seen.includes(n));
+  if (o.tickets.some((n) => !seen.includes(n)) || seen.filter((n) => plan.order.includes(n)).join() !== kept.join()) {
     return { error: `the order read back does not match the move on map #${o.map}`, ...done };
   }
   return { status: 'moved', tickets: after.rows, ...(plan.aheadOfBlockers.length ? { aheadOfBlockers: plan.aheadOfBlockers } : {}) };

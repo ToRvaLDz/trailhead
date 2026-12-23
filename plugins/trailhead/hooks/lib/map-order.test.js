@@ -23,7 +23,7 @@ const tk = (number, extra = {}) => ({ number, title: `T${number}`, labels: ['tra
 const tl = (number, ...labels) => tk(number, { labels: [...tk(number).labels, ...labels] });
 
 // edges: the stored sub-issue order (ticket numbers). deps: { n: [blockers of n] }.
-function makeTracker({ issues = [], edges = [], deps = {}, mapLabels = ['trailhead:map'], filler = 0, hasNextPage = false, pageSize = 100, fail = null, reply = null, ignorePatch = false } = {}) {
+function makeTracker({ issues = [], edges = [], deps = {}, mapLabels = ['trailhead:map'], filler = 0, hasNextPage = false, pageSize = 100, fail = null, reply = null, ignorePatch = false, meanwhile = null } = {}) {
   const t = { issues, edges: [...edges], calls: [], writes: [] };
   // closed sub-issues that only take up slots
   for (let i = 0; i < filler; i++) t.edges.push(5000 + i);
@@ -87,6 +87,7 @@ function makeTracker({ issues = [], edges = [], deps = {}, mapLabels = ['trailhe
         rest.splice(rest.indexOf(anchor) + (before === null ? 1 : 0), 0, n);
         t.edges = rest;
       }
+      if (meanwhile) meanwhile(t);
       return res('{}');
     }
     return res('', 1);
@@ -345,6 +346,17 @@ for (const [mover, flag, target, order, need] of TABLE) {
   let t = sixMap({ ignorePatch: true });
   let r = move(t, '12', '--first');
   ok('a re-read that does not match is an error', r.code === 1 && r.json.status === 'error' && /does not match/.test(r.json.reason));
+
+  // another session changes the map between the write and the read-back
+  t = sixMap({ meanwhile: (x) => { x.issues.push(tk(5)); } });
+  r = move(t, '12', '--first');
+  same('a ticket appearing meanwhile does not fail the move', [r.json.status, nums(r.json.tickets)], ['moved', [12, 10, 11, 5, 20, 21, 22]]);
+  t = sixMap({ meanwhile: (x) => { x.issues.find((i) => i.number === 10).state = 'closed'; } });
+  r = move(t, '12', '--first');
+  same('a bystander closing meanwhile does not fail the move', [r.json.status, nums(r.json.tickets)], ['moved', [12, 11, 20, 21, 22]]);
+  t = sixMap({ meanwhile: (x) => { x.issues.find((i) => i.number === 12).state = 'closed'; } });
+  r = move(t, '12', '--first');
+  ok('a moved ticket missing from the read-back is an error', r.code === 1 && /does not match/.test(r.json.reason));
 
   t = sixMap({ fail: (a) => a.includes('PATCH') });
   r = move(t, '21', '--first');
