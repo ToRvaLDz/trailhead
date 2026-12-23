@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 
 const scriptPath = path.resolve(__dirname, '..', '..', 'templates', 'trailhead-map-order.js');
-const { main, readPositions, byOrder, heldBack } = require(scriptPath);
+const { main, readPositions, byOrder, heldBack, planMove } = require(scriptPath);
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -180,6 +180,192 @@ const nums = (rows) => rows.map((r) => r.number);
     ok(`${name} is an error, never a partial order`, r.code === 1 && r.json.status === 'error' && r.json.reason && !r.json.tickets);
     ok(`${name}: no command literal`, !r.json.reason.includes('/trailhead:'));
   }
+}
+
+// --- move --------------------------------------------------------------------
+const move = (t, tickets, ...where) => run(t, ['move', '--map', String(MAP), '--tickets', tickets, ...where]);
+const openOrder = (t) => nums(show(t).json.tickets);
+// 10 11 12 have edges, 20 21 22 do not; `filler` closed sub-issues fill the cap.
+const six = () => [tk(10), tk(11), tk(12), tk(20), tk(21), tk(22)];
+const sixMap = (init = {}) => makeTracker({ issues: six(), edges: [10, 11, 12], ...init });
+
+// mover with / without an edge x target with / without an edge x before / after.
+// An edged ticket is always ahead of an edge-less one, so two cells already hold.
+const TABLE = [
+  // mover, flag, target, resulting order, edges needed
+  [12, '--before', 11, [10, 12, 11, 20, 21, 22], 0],
+  [10, '--after', 11, [11, 10, 12, 20, 21, 22], 0],
+  [10, '--before', 21, null, 0],
+  [10, '--after', 21, [11, 12, 20, 21, 10, 22], 2],
+  [21, '--before', 11, [10, 21, 11, 12, 20, 22], 1],
+  [21, '--after', 11, null, 0],
+  [22, '--before', 21, [10, 11, 12, 20, 22, 21], 2],
+  [20, '--after', 21, [10, 11, 12, 21, 20, 22], 2],
+];
+for (const [mover, flag, target, order, need] of TABLE) {
+  for (const atCap of [false, true]) {
+    const name = `move ${mover} ${flag} ${target}${atCap ? ' at the cap' : ''}`;
+    const t = sixMap({ filler: atCap ? 97 : 0 });
+    const r = move(t, String(mover), flag, String(target));
+    if (order === null) {
+      ok(`${name}: already, nothing written`, r.code === 0 && r.json.status === 'already' && t.writes.length === 0);
+      continue;
+    }
+    if (atCap && need > 0) {
+      same(`${name}: no slot`, r.json, { status: 'no-slot', need, free: 0 });
+      ok(`${name}: exit 0, nothing written`, r.code === 0 && t.writes.length === 0);
+      continue;
+    }
+    ok(`${name}: moved`, r.code === 0 && r.json.status === 'moved');
+    same(`${name}: resulting order`, nums(r.json.tickets), order);
+    same(`${name}: the tracker agrees`, openOrder(t), order);
+    ok(`${name}: attaches only what is needed`, t.writes.filter((w) => w[0] === 'attach').length === need);
+    ok(`${name}: no aheadOfBlockers field when empty`, !('aheadOfBlockers' in r.json));
+  }
+}
+{
+  let t = sixMap();
+  let r = move(t, '22', '--before', '20');
+  same('an edge-less ticket between mover and target is not overtaken', nums(r.json.tickets), [10, 11, 12, 22, 20, 21]);
+  same('only the mover needs an edge', t.writes.filter((w) => w[0] === 'attach'), [['attach', 22]]);
+
+  t = sixMap();
+  r = move(t, '12', '--first');
+  same('--first puts it before the first open ticket', nums(r.json.tickets), [12, 10, 11, 20, 21, 22]);
+  t = sixMap();
+  r = move(t, '22,11', '--first');
+  same('several tickets keep the order given', nums(r.json.tickets), [22, 11, 10, 12, 20, 21]);
+
+  t = makeTracker({ issues: six() });
+  r = move(t, '21', '--first');
+  same('a map with no edges: one attach is enough to be first', t.writes, [['attach', 21]]);
+  same('a map with no edges: order', nums(r.json.tickets), [21, 10, 11, 12, 20, 22]);
+  t = makeTracker({ issues: six() });
+  r = move(t, '22', '--before', '11');
+  same('a map with no edges: --before', openOrder(t), [10, 22, 11, 12, 20, 21]);
+
+  // split: two new tickets take the original's place
+  t = sixMap();
+  r = move(t, '22,21', '--at', '11');
+  same('--at puts the children at the original place, consecutively', nums(r.json.tickets), [10, 22, 21, 11, 12, 20]);
+  // regroup: the merged ticket takes the highest place among the members
+  t = sixMap();
+  r = move(t, '22', '--at', '12,11,20');
+  same('--at takes the highest place held by the listed tickets', nums(r.json.tickets), [10, 22, 11, 12, 20, 21]);
+  t = sixMap();
+  r = move(t, '11', '--at', '12');
+  ok('--at skips the already check', r.json.status === 'moved');
+}
+
+// --- move: already ------------------------------------------------------------
+{
+  for (const argv of [['10', '--before', '12'], ['12', '--after', '10'], ['10', '--first'], ['10,11', '--first'], ['10,11', '--before', '20'], ['21', '--after', '12']]) {
+    const t = sixMap();
+    const r = move(t, ...argv);
+    ok(`already: ${argv.join(' ')}`, r.code === 0 && r.json.status === 'already' && t.writes.length === 0);
+  }
+  const t = sixMap();
+  ok('the wrong relative order is not already', move(t, '11,10', '--first').json.status === 'moved');
+  same('and it is applied', openOrder(t).slice(0, 2), [11, 10]);
+}
+
+// --- move: blockers -----------------------------------------------------------
+{
+  // stored order T(10) Y(11) B(12) X(20); X is blocked by B
+  const four = (deps, edges = [10, 11, 12, 20]) => makeTracker({ issues: [tk(10), tk(11), tk(12), tk(20)], edges, deps });
+  let t = four({ 20: [12] });
+  let r = move(t, '20', '--after', '10');
+  same('a move ahead of the own blocker is refused', r.json, { status: 'blocked', conflicts: [{ ticket: 20, blocker: 12, title: 'T12' }] });
+  ok('refused: exit 0, nothing written', r.code === 0 && t.writes.length === 0);
+  for (const argv of [['--before', '10'], ['--first']]) {
+    t = four({ 20: [12] });
+    ok(`refused with ${argv[0]} too`, move(t, '20', ...argv).json.status === 'blocked' && t.writes.length === 0);
+  }
+  t = four({ 20: [12] });
+  r = move(t, '12', '--after', '20');
+  same('a blocker may not fall behind the ticket it blocks', r.json.conflicts, [{ ticket: 20, blocker: 12, title: 'T12' }]);
+  ok('nothing written', t.writes.length === 0);
+  // already inverted: 20 sits ahead of its blocker 12; moving the blocker up is fine
+  t = four({ 20: [12] }, [20, 10, 11, 12]);
+  ok('an inversion that existed does not stop the blocker moving up', move(t, '12', '--before', '10').json.status === 'moved');
+  t = four({ 20: [12] }, [20, 10, 11, 12]);
+  ok('nor moving it down', move(t, '12', '--after', '11').json.status === 'already');
+  t = four({ 20: [99] });
+  ok('a closed or foreign blocker does not count', move(t, '20', '--first').json.status === 'moved');
+  t = four({ 20: [12] }, [20, 10, 11, 12]);
+  ok('the blocker check comes before the already check', move(t, '20', '--first').json.status === 'blocked');
+
+  t = four({ 20: [12] });
+  r = move(t, '20', '--at', '10');
+  same('--at reports the inversion instead of refusing', [r.json.status, r.json.aheadOfBlockers], ['moved', [{ ticket: 20, blocker: 12, title: 'T12' }]]);
+  t = four({ 20: [12] });
+  r = move(t, '12', '--at', '20');
+  ok('a blocker placed at its dependent is no inversion', r.json.status === 'moved' && !('aheadOfBlockers' in r.json));
+  t = four({ 11: [10] });
+  r = move(t, '10', '--at', '12');
+  same('--at reports a dependent left ahead of its moved blocker', r.json.aheadOfBlockers, [{ ticket: 11, blocker: 10, title: 'T10' }]);
+  t = four({ 20: [12] });
+  r = move(t, '20,12', '--at', '10');
+  ok('--at refuses listed tickets that block each other in the wrong order', r.json.status === 'blocked' && r.json.conflicts[0].blocker === 12 && t.writes.length === 0);
+  t = four({ 20: [12] });
+  ok('the right order among them passes', move(t, '12,20', '--at', '10').json.status === 'moved');
+
+  t = four({});
+  move(t, '20', '--first');
+  const reads = t.calls.filter((a) => a.some((x) => /dependencies/.test(x)));
+  ok('both dependency lists are read, paginated', reads.length === 2 && reads.every((a) => a.includes('--paginate')));
+}
+
+// --- move: errors -------------------------------------------------------------
+{
+  const bad = (argv, re, init) => {
+    const t = sixMap(init);
+    const r = move(t, ...argv);
+    ok(`move error: ${argv.join(' ')} ${re}`, r.code === 1 && r.json.status === 'error' && re.test(r.json.reason) && !r.json.reason.includes('/trailhead:') && t.writes.length === 0);
+  };
+  bad(['99', '--first'], /#99/);
+  bad(['10', '--before', '99'], /#99/);
+  bad(['10', '--before', '10'], /#10/);
+  bad(['10,11', '--at', '11'], /#11/);
+  bad(['10', '--first'], /failed/, { fail: (a) => a.some((x) => /dependencies/.test(x)) });
+  bad(['12', '--first'], /failed/, { fail: (a) => a.includes('.id') });
+
+  let t = sixMap({ ignorePatch: true });
+  let r = move(t, '12', '--first');
+  ok('a re-read that does not match is an error', r.code === 1 && r.json.status === 'error' && /does not match/.test(r.json.reason));
+
+  t = sixMap({ fail: (a) => a.includes('PATCH') });
+  r = move(t, '21', '--first');
+  same('a failed write lists what was already done', [r.code, r.json.status, r.json.attached, r.json.moved], [1, 'error', [21], []]);
+  let patches = 0;
+  t = sixMap({ fail: (a) => a.includes('PATCH') && ++patches === 2 });
+  r = move(t, '11,12', '--first');
+  same('and stops there', [r.json.attached, r.json.moved], [[], [11]]);
+
+  t = sixMap();
+  r = move(t, '12', '--first', '--repo', 'o/r');
+  const writes = t.calls.filter((a) => a.includes('--method'));
+  ok('with --repo the REST paths name it', writes.length === 1 && writes[0].includes('repos/o/r/issues/1/sub_issues/priority'));
+  t = sixMap();
+  move(t, '12', '--first');
+  ok('without it gh fills the placeholders', t.calls.some((a) => a.includes('repos/{owner}/{repo}/issues/1/sub_issues/priority')));
+}
+
+// --- planMove (pure) ----------------------------------------------------------
+{
+  const rows = [{ number: 3, title: 'c', position: 1 }, { number: 5, title: 'e', position: null }];
+  same('planMove: a plan names the attaches and the anchor', planMove({ rows, tickets: [5], mode: 'first', targets: [], free: 1 }),
+    { status: 'ok', order: [5, 3], attach: [5], anchor: { before: 3 }, aheadOfBlockers: [] });
+  ok('planMove: a stray ticket is an error', planMove({ rows, tickets: [9], mode: 'first', targets: [], free: 1 }).status === 'error');
+  same('planMove: no slot', planMove({ rows, tickets: [5], mode: 'first', targets: [], free: 0 }), { status: 'no-slot', need: 1, free: 0 });
+}
+
+// --- move: usage --------------------------------------------------------------
+for (const argv of [['--tickets', '1'], ['--first'], ['--tickets', '1,x', '--first'], ['--tickets', '1,1', '--first'], ['--tickets', '1', '--first', '--before', '2'],
+  ['--tickets', '1', '--before', 'x'], ['--tickets', '1', '--at', ''], ['--tickets', '1', '--after']]) {
+  const t = makeTracker();
+  const r = run(t, ['move', '--map', '1', ...argv]);
+  ok(`usage error exit 2: move ${argv.join(' ')}`, r.code === 2 && t.calls.length === 0);
 }
 
 // --- usage -------------------------------------------------------------------

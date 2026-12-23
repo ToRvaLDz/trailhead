@@ -2,10 +2,12 @@
 'use strict';
 // trailhead map order (self-contained, ships in templates/ so it reaches every
 // install channel). Reads a map's working order, the native sub-issue position, and
-// filters the frontier by it. #450. The rule is in skills/_shared/map-order.md.
+// filters the frontier by it, and moves tickets in it. #450. The rule is in skills/_shared/map-order.md.
 //
 // CLI:
 //   node trailhead-map-order.js show --map <n> [--repo <owner/name>]
+//   node trailhead-map-order.js move --map <n> --tickets <csv>
+//        (--before <n> | --after <n> | --first | --at <csv>) [--repo <owner/name>]
 //
 // Reads are GraphQL only. A map holds at most 100 sub-issues, so one page of
 // `subIssues` is the whole order; open tickets are paged 100 at a time. A read that
@@ -16,15 +18,25 @@
 // number. `frontier` is what is left to rank: a frontier ticket behind a
 // higher-numbered frontier ticket is in `heldBack` instead.
 //
+// `move` places the tickets consecutively in the order given (`--at` takes the highest
+// place held by the listed tickets, for a split or a merge). The resulting order is
+// simulated and checked before any write: open blockers inside the map, then whether
+// the relation already holds, then the free slots. Only the edge-less tickets at or
+// before the last moved one get an edge; an id of a ticket with no edge is never sent.
+//
 // Prints exactly one JSON line on stdout:
 //   show:  {"status":"ok","map","total","free","unverified",
 //           "tickets":[{"number","title","type","state","position"}],
 //           "frontier":[n...],"heldBack":[{"number","behind"}]}
-//   error: {"status":"error","reason":"..."}
+//   move:  {"status":"moved","tickets":[...],"aheadOfBlockers"?:[{"ticket","blocker","title"}]}
+//          {"status":"already"} | {"status":"no-slot","need","free"}
+//          {"status":"blocked","conflicts":[{"ticket","blocker","title"}]}
+//   error: {"status":"error","reason":"..."}, plus "attached" and "moved" after a partial write
 // Exit 0 on an answer, 1 on an error, 2 on a usage error (stderr).
 
 const { spawnSync } = require('child_process');
 const { gitEnv } = require('./trailhead-git-env.js');
+const { parseLines } = require('./trailhead-unblock.js');
 
 const CAP = 100;
 const TYPES = ['decision', 'research', 'prototype', 'build', 'bug', 'task'];
@@ -40,25 +52,46 @@ function defaultGh(args) {
 const firstLine = (s) => String(s || '').split('\n').find((l) => l.trim()) || '';
 const failed = (what, r) => ({ error: `${what} failed: ${firstLine(r.stderr) || 'exit ' + r.status}` });
 
+const positive = (v) => /^[1-9]\d*$/.test(v);
+
+// csv of distinct ticket numbers, or null.
+function numberList(v) {
+  const parts = String(v).split(',').map((x) => x.trim());
+  if (!parts.every(positive) || new Set(parts).size !== parts.length) return null;
+  return parts.map(Number);
+}
+
 function parseArgs(argv) {
   const cmd = argv[0];
-  if (cmd !== 'show') return { error: `usage: expected show, got: ${cmd === undefined ? '(nothing)' : cmd}` };
-  const o = { cmd, map: null, repo: null };
+  if (cmd !== 'show' && cmd !== 'move') return { error: `usage: expected show or move, got: ${cmd === undefined ? '(nothing)' : cmd}` };
+  const o = { cmd, map: null, repo: null, tickets: null, mode: null, targets: [] };
+  const valued = cmd === 'move' ? ['--map', '--repo', '--tickets', '--before', '--after', '--at'] : ['--map', '--repo'];
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i];
-    if (flag !== '--map' && flag !== '--repo') return { error: `usage: unknown argument: ${flag}` };
+    if (cmd === 'move' && ['--before', '--after', '--at', '--first'].includes(flag)) {
+      if (o.mode) return { error: 'usage: only one of --before, --after, --first, --at' };
+      o.mode = flag.slice(2);
+      if (flag === '--first') continue;
+    }
+    if (!valued.includes(flag)) return { error: `usage: unknown argument: ${flag}` };
     i++;
     if (i >= argv.length) return { error: `usage: ${flag} requires a value` };
     const v = argv[i];
     if (flag === '--repo') {
       if (!/^[^/\s]+\/[^/\s]+$/.test(v)) return { error: `usage: --repo must be owner/name, got: ${v}` };
       o.repo = v;
-    } else {
-      if (!/^[1-9]\d*$/.test(v)) return { error: `usage: --map must be a positive integer, got: ${v}` };
+    } else if (flag === '--map') {
+      if (!positive(v)) return { error: `usage: --map must be a positive integer, got: ${v}` };
       o.map = Number(v);
+    } else {
+      const list = numberList(v);
+      if (!list || ((flag === '--before' || flag === '--after') && list.length !== 1)) return { error: `usage: bad ticket numbers for ${flag}: ${v}` };
+      if (flag === '--tickets') o.tickets = list;
+      else o.targets = list;
     }
   }
   if (!o.map) return { error: 'usage: requires --map' };
+  if (cmd === 'move' && (!o.tickets || !o.mode)) return { error: 'usage: move requires --tickets and one of --before, --after, --first, --at' };
   return o;
 }
 
@@ -167,19 +200,182 @@ function show(run, o) {
   };
 }
 
+// Every ticket and target must be an open ticket of the map, and none may be both.
+function checkTickets(rows, tickets, targets) {
+  const known = new Set(rows.map((r) => r.number));
+  const stray = [...tickets, ...targets].find((n) => !known.has(n));
+  if (stray !== undefined) return `#${stray} is not an open ticket of this map`;
+  const both = tickets.find((n) => targets.includes(n));
+  return both === undefined ? null : `#${both} is both a ticket to move and a target`;
+}
+
+// The order the move would give, as ticket numbers.
+function simulate(current, tickets, mode, targets) {
+  const rest = current.filter((n) => !tickets.includes(n));
+  let at = 0;
+  if (mode === 'before') at = rest.indexOf(targets[0]);
+  else if (mode === 'after') at = rest.indexOf(targets[0]) + 1;
+  else if (mode === 'at') at = Math.min(...targets.map((n) => rest.indexOf(n)));
+  return [...rest.slice(0, at), ...tickets, ...rest.slice(at)];
+}
+
+// Blocker pairs the simulated order gets wrong. `refused` stops the move; `ahead` is
+// reported after an `--at` move, which keeps the place of the originals.
+function inversions({ current, order, tickets, mode, blockedBy, blocking }) {
+  const was = (n) => current.indexOf(n);
+  const will = (n) => order.indexOf(n);
+  const found = [];
+  for (const moved of tickets) {
+    // a moved ticket ahead of its own blocker
+    for (const b of (blockedBy[moved] || [])) {
+      if (will(b) >= 0 && will(moved) < will(b)) found.push({ ticket: moved, blocker: b });
+    }
+    // a moved ticket that falls behind a ticket it blocks
+    for (const d of (blocking[moved] || [])) {
+      if (will(d) >= 0 && will(moved) > will(d) && was(moved) < was(d)) found.push({ ticket: d, blocker: moved });
+    }
+  }
+  const pairs = found.filter((c, i) => found.findIndex((x) => x.ticket === c.ticket && x.blocker === c.blocker) === i);
+  if (mode !== 'at') return { refused: pairs, ahead: [] };
+  const listed = (c) => tickets.includes(c.ticket) && tickets.includes(c.blocker);
+  return { refused: pairs.filter(listed), ahead: pairs.filter((c) => !listed(c)) };
+}
+
+function holds(current, tickets, mode, targets) {
+  const at = tickets.map((n) => current.indexOf(n));
+  if (!at.every((x, i) => i === 0 || x > at[i - 1])) return false;
+  if (mode === 'before') return at.every((x) => x < current.indexOf(targets[0]));
+  if (mode === 'after') return at.every((x) => x > current.indexOf(targets[0]));
+  return current.every((n, i) => tickets.includes(n) || i > at[at.length - 1]);
+}
+
+// Where the first moved ticket is anchored: the neighbour that has an edge, the one
+// before it for `--after`, the one behind it otherwise.
+function anchorOf(order, tickets, mode, edged) {
+  const start = order.indexOf(tickets[0]);
+  const previous = start > 0 ? { after: order[start - 1] } : null;
+  const behind = order[start + tickets.length];
+  const next = behind !== undefined && edged.has(behind) ? { before: behind } : null;
+  return mode === 'after' ? previous || next : next || previous;
+}
+
+// Pure. `rows` are the map's open tickets in working order (position null without an
+// edge); `blockedBy` / `blocking` map a moved ticket to the open tickets concerned.
+function planMove({ rows, tickets, mode, targets, blockedBy = {}, blocking = {}, free }) {
+  const bad = checkTickets(rows, tickets, targets);
+  if (bad) return { status: 'error', reason: bad };
+  const current = rows.map((r) => r.number);
+  const order = simulate(current, tickets, mode, targets);
+  const titled = (c) => ({ ...c, title: rows[current.indexOf(c.blocker)].title });
+  const { refused, ahead } = inversions({ current, order, tickets, mode, blockedBy, blocking });
+  if (refused.length) return { status: 'blocked', conflicts: refused.map(titled) };
+  if (mode !== 'at' && holds(current, tickets, mode, targets)) return { status: 'already' };
+  const edged = new Set(rows.filter((r) => r.position !== null).map((r) => r.number));
+  const last = Math.max(...tickets.map((n) => order.indexOf(n)));
+  const attach = order.slice(0, last + 1).filter((n) => !edged.has(n));
+  if (attach.length > free) return { status: 'no-slot', need: attach.length, free };
+  const anchor = anchorOf(order, tickets, mode, new Set([...edged, ...attach]));
+  return { status: 'ok', order, attach, anchor, aheadOfBlockers: ahead.map(titled) };
+}
+
+const restPath = (repo) => `repos/${repo || '{owner}/{repo}'}/issues`;
+
+// Open tickets on the `kind` side of ticket n -> { numbers } or { error }.
+function readDependencies(run, repo, n, kind) {
+  const what = `gh api dependencies/${kind} of #${n}`;
+  const r = run(['api', '--paginate', `${restPath(repo)}/${n}/dependencies/${kind}`, '--jq', '.[] | {number, state}']);
+  if (r.status !== 0) return failed(what, r);
+  const lines = parseLines(r.stdout, what);
+  if (lines.error) return lines;
+  return { numbers: lines.items.filter((x) => String(x.state).toLowerCase() === 'open').map((x) => x.number) };
+}
+
+// The REST database ids the sub-issue endpoints take -> { ids } or { error }.
+function readIds(run, repo, numbers) {
+  const ids = new Map();
+  for (const n of numbers) {
+    const r = run(['api', `${restPath(repo)}/${n}`, '--jq', '.id']);
+    if (r.status !== 0) return failed(`gh api id of #${n}`, r);
+    const id = r.stdout.trim();
+    if (!positive(id)) return { error: `gh api id of #${n} returned unexpected output` };
+    ids.set(n, id);
+  }
+  return { ids };
+}
+
+// Attaches, then repositions; stops at the first failed write and says what was done.
+function write(run, o, plan) {
+  const sub = `${restPath(o.repo)}/${o.map}/sub_issues`;
+  const steps = [];
+  let anchor = plan.anchor;
+  for (const n of o.tickets) {
+    if (anchor) steps.push({ n, anchor });
+    anchor = { after: n };
+  }
+  const anchors = steps.map((s) => (s.anchor.before === undefined ? s.anchor.after : s.anchor.before));
+  const read = readIds(run, o.repo, [...new Set([...plan.attach, ...steps.map((s) => s.n), ...anchors])]);
+  if (read.error) return read;
+  const attached = [];
+  const moved = [];
+  for (const n of plan.attach) {
+    const r = run(['api', '--method', 'POST', sub, '-F', `sub_issue_id=${read.ids.get(n)}`]);
+    if (r.status !== 0) return { ...failed(`attaching #${n}`, r), attached, moved };
+    attached.push(n);
+  }
+  for (const [i, step] of steps.entries()) {
+    const key = step.anchor.before === undefined ? 'after_id' : 'before_id';
+    const r = run(['api', '--method', 'PATCH', `${sub}/priority`, '-F', `sub_issue_id=${read.ids.get(step.n)}`, '-F', `${key}=${read.ids.get(anchors[i])}`]);
+    if (r.status !== 0) return { ...failed(`moving #${step.n}`, r), attached, moved };
+    moved.push(step.n);
+  }
+  return { attached, moved };
+}
+
+function move(run, o) {
+  const m = readMap(run, o.repo, o.map);
+  if (m.error) return m;
+  const bad = checkTickets(m.rows, o.tickets, o.targets);
+  if (bad) return { error: bad };
+  const deps = { blocked_by: {}, blocking: {} };
+  for (const n of o.tickets) {
+    for (const kind of Object.keys(deps)) {
+      const read = readDependencies(run, o.repo, n, kind);
+      if (read.error) return read;
+      deps[kind][n] = read.numbers;
+    }
+  }
+  const plan = planMove({
+    rows: m.rows, tickets: o.tickets, mode: o.mode, targets: o.targets,
+    blockedBy: deps.blocked_by, blocking: deps.blocking, free: Math.max(0, CAP - m.total),
+  });
+  if (plan.status !== 'ok') return plan;
+  const done = write(run, o, plan);
+  if (done.error) return done;
+  const after = readMap(run, o.repo, o.map);
+  if (after.error) return { ...after, ...done };
+  if (after.rows.map((r) => r.number).join() !== plan.order.join()) {
+    return { error: `the order read back does not match the move on map #${o.map}`, ...done };
+  }
+  return { status: 'moved', tickets: after.rows, ...(plan.aheadOfBlockers.length ? { aheadOfBlockers: plan.aheadOfBlockers } : {}) };
+}
+
 function main(argv, { gh, stdout, stderr } = {}) {
   const out = stdout || process.stdout;
   const err = stderr || process.stderr;
   const o = parseArgs(argv || []);
   if (o.error) { err.write(o.error + '\n'); return 2; }
   const emit = (obj) => out.write(JSON.stringify(obj) + '\n');
-  const answer = show(gh || defaultGh, o);
-  if (answer.error) { emit({ status: 'error', reason: answer.error }); return 1; }
+  const answer = (o.cmd === 'show' ? show : move)(gh || defaultGh, o);
+  if (answer.error) {
+    const { error: reason, ...done } = answer;
+    emit({ status: 'error', reason, ...done });
+    return 1;
+  }
   emit(answer);
   return 0;
 }
 
-module.exports = { main, parseArgs, readPositions, byOrder, heldBack };
+module.exports = { main, parseArgs, readPositions, byOrder, heldBack, planMove };
 
 if (require.main === module) {
   process.exit(main(process.argv.slice(2), {}));
