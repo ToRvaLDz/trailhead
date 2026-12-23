@@ -101,4 +101,18 @@ has('auto reconstruction', lineStarting(auto, '2. **Resume an interrupted ticket
 const budget = auto.split('\n').find((l) => l.includes('**failure budget**')) || '';
 has('auto budget', budget, ['**Tried and dropped** list', 'a link to each red `VERIFY` round']);
 
+// --- the site ------------------------------------------------------------------------------
+const docs = path.join(root, 'site', 'src', 'content', 'docs', 'docs');
+const site = read(docs, 'commands', 'work.md');
+const between = (a, b) => site.slice(site.indexOf(a), site.indexOf(b));
+has('site pause', between('### /trailhead:pause', '### /trailhead:resume'), [
+  'approaches tried and dropped', '`Tried and dropped: unknown`',
+]);
+has('site resume', between('### /trailhead:resume', '### /trailhead:split'), [
+  'tried and dropped', 'unless the reason it failed no longer holds',
+]);
+has('site workflow', lineStarting(read(docs, 'workflow.md'), '2. **Work the frontier'), [
+  'approaches tried and dropped',
+]);
+
 console.log(`tried-dropped-docs.test.js: ${passed} checks passed`);
