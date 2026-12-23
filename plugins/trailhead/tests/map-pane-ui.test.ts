@@ -108,7 +108,11 @@ const isTicketsRead = (argv: readonly string[]) => argv[1] === 'api' && argv[2] 
 // The login and my-tickets reads (any map, the whiteboard): answered apart from the pane's own reads, recorded in `mineCalls`.
 const isLoginRead = (argv: readonly string[]) => argv[1] === 'api' && argv[2] === 'graphql' && argv.includes('query=query{viewer{login}}')
 const isMineRead = (argv: readonly string[]) => argv[1] === 'api' && argv[2] === 'graphql' && argv.some(a => a.startsWith('login='))
-const isGraphql = (argv: readonly string[]) => argv[1] === 'api' && argv[2] === 'graphql' && !isTicketsRead(argv) && !isUatRead(argv) && !isCountRead(argv)
+const isGraphql = (argv: readonly string[]) => argv[1] === 'api' && argv[2] === 'graphql' && !isTicketsRead(argv) && !isUatRead(argv) && !isCountRead(argv) && !isOrderRead(argv)
+// The working order of the map shown: its sub-issue numbers as stored.
+const ORDER_QUERY = 'query($owner:String!,$repo:String!,$map:Int!){repository(owner:$owner,name:$repo){issue(number:$map){subIssues(first:100){nodes{number}}}}}'
+const orderCall = (map: number) => ['gh', 'api', 'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', `map=${map}`, '-f', `query=${ORDER_QUERY}`]
+const isOrderRead = (argv: readonly string[]) => argv[1] === 'api' && argv[2] === 'graphql' && argv.includes(`query=${ORDER_QUERY}`)
 // The open-ticket total: one aliased `totalCount` per open map (`m<n>`) plus the whiteboard (`wb`), in one call.
 const countQuery = (maps: number[]) =>
   `query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){${[...maps.map(n => `m${n}:issues(states:OPEN,labels:["trailhead:map-${n}"]){totalCount}`), 'wb:issues(states:OPEN,labels:["trailhead:whiteboard"]){totalCount}'].join('')}}}`
@@ -192,6 +196,9 @@ const rig = (on: On, engine?: any) => {
     uat: [] as unknown[] | null,
     // My open tickets on any map or the whiteboard (the `issue()` shape); null makes the read fail.
     mine: [] as unknown[] | null,
+    // The stored working order per map (a map without one is ascending); `orderFails` makes its read fail.
+    order: {} as Record<number, number[]>,
+    orderFails: false,
     mineCalls: [] as (readonly string[])[],
     uatErrors: false,
     uatBroken: false,
@@ -271,6 +278,13 @@ const rig = (on: On, engine?: any) => {
     },
   }
   const defaultGh: Gh = argv => {
+    if (isOrderRead(argv)) {
+      if (r.orderFails) return { exitCode: 1, stdout: '', stderr: 'boom' }
+      const map = Number((argv.find(a => a.startsWith('map=')) ?? '').slice('map='.length))
+      const listed = (map === 14 ? r.otherTickets : r.tickets) as { number: number }[]
+      const numbers = r.order[map] ?? listed.map(t => t.number).sort((a, b) => a - b)
+      return ok(JSON.stringify({ data: { repository: { issue: { subIssues: { nodes: numbers.map(number => ({ number })) } } } } }))
+    }
     if (isTicketsRead(argv)) {
       const label = (argv.find(a => a.startsWith('label=')) ?? '').slice('label='.length)
       const cursor = argv.find(a => a.startsWith('after='))
@@ -503,7 +517,7 @@ const fetches = (r: Rig) => r.calls.filter(argv => isTicketsRead(argv) && !argv.
 // A gh that answers as the default does, except for the history read.
 const withHistory = (r: Rig, answer: GhOut): Gh => argv => {
   if (argv.includes('all')) return answer
-  if (isGraphql(argv) || isCountRead(argv) || isMapsList(argv)) return r.defaultGh(argv)
+  if (isGraphql(argv) || isOrderRead(argv) || isCountRead(argv) || isMapsList(argv)) return r.defaultGh(argv)
   return argv[2] === 'view' ? ok(JSON.stringify(r.map)) : ok(JSON.stringify(r.tickets))
 }
 const hasKey = async (ui: any, key: string): Promise<boolean> => (await ui.find({ key })) !== undefined
@@ -533,6 +547,7 @@ for (const surface of SURFACES) {
       ['gh', 'issue', 'list', '--label', 'trailhead:map-198', '--state', 'all', '--limit', '5000', '--json', 'number,labels,createdAt,closedAt'],
       MAPS_CALL,
       uatCall(),
+      orderCall(198),
       countCall(14, 198),
     ])
     expect(await textOf(ui, 'map')).toBe('#198 trailhead mod')
@@ -589,6 +604,53 @@ for (const surface of SURFACES) {
     expect(await textOf(ui, 'unverified')).toBe('1 unverified ticket hidden (quarantined)')
     expect((await ui.find({ key: 'unverified' }))?.children[0]).toMatchObject({ props: { color: '#e0af68' } })
     expect(await textOf(ui, 'age')).toBe('updated just now')
+  })
+
+  test(`the rows of each group follow the stored order of the map [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    r.order = { 198: [214, 212, 210, 213] }
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    expect(await keysOf(ui, 'row-')).toEqual(['row-212', 'row-208', 'row-214', 'row-210', 'row-209', 'row-213', 'row-211'])
+    expect(await hasKey(ui, 'order-stale')).toBe(false)
+  })
+
+  test(`a failed order read keeps the tickets fresh and the last order, and says so [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    r.order = { 198: [214, 210] }
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    expect(await keysOf(ui, 'row-')).toEqual(['row-208', 'row-212', 'row-214', 'row-210', 'row-209', 'row-211', 'row-213'])
+
+    r.orderFails = true
+    r.tickets = [...TICKETS, issue(240, 'Just created', ['trailhead:build'])]
+    await r.clock.advance(FLOOR)
+    await ui.press({ key: 'refresh' })
+    await settle(r)
+    expect(await keysOf(ui, 'row-')).toEqual(['row-208', 'row-212', 'row-214', 'row-210', 'row-209', 'row-240', 'row-211', 'row-213'])
+    expect(await textOf(ui, 'order-stale')).toBe('order not refreshed: last known order')
+    expect((await ui.find({ key: 'order-stale' }))?.children[0]).toMatchObject({ props: { dimColor: true } })
+    expect(await textOf(ui, 'age')).toBe('updated just now')
+
+    r.orderFails = false
+    await r.clock.advance(FLOOR)
+    await ui.press({ key: 'refresh' })
+    await settle(r)
+    expect(await hasKey(ui, 'order-stale')).toBe(false)
+  })
+
+  test(`a switch of map never reuses another map's order [${surface}]`, async ($, on) => {
+    const r = rig(on, $)
+    // map 198's order puts #141 first: applied to map 14 it would draw #141 above #140
+    r.order = { 198: [141, 140] }
+    r.otherTickets = [issue(140, 'Old frontier ticket', ['trailhead:build']), issue(141, 'Newer frontier ticket', ['trailhead:build'])]
+    await $.session.start(START)
+    const ui = await openAndMount($, r)
+    r.orderFails = true
+    await pressMap(ui, r, 14)
+    expect(await textOf(ui, 'map')).toBe('#14 older map')
+    expect(await keysOf(ui, 'row-')).toEqual(['row-140', 'row-141'])
+    expect(await textOf(ui, 'order-stale')).toBe('order not read: sorted by number')
   })
 
   test(`a UAT ticket sits under UAT between In progress and Paused, with its parent line and its work button [${surface}]`, async ($, on) => {
@@ -3097,10 +3159,11 @@ for (const surface of SURFACES) {
     expect(await textOf(ui, 'burndown-counts')).toBe('open 2 · done 0 · removed 0 · peak 2')
     // the ticket in play belongs to the other map: nothing here is marked
     expect(await hasKey(ui, 'mark-208')).toBe(false)
-    expect(r.calls.slice(-6).map(argv => argv.slice(0, 4))).toEqual([
+    expect(r.calls.slice(-7).map(argv => argv.slice(0, 4))).toEqual([
       ['gh', 'issue', 'view', '14'],
       ['gh', 'api', 'graphql', '-F'],
       ['gh', 'issue', 'list', '--label'],
+      ['gh', 'api', 'graphql', '-F'],
       ['gh', 'api', 'graphql', '-F'],
       ['gh', 'api', 'graphql', '-F'],
       ['gh', 'api', 'graphql', '-F'],

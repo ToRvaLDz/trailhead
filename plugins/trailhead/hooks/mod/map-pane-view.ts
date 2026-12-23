@@ -418,8 +418,32 @@ const byNumber = (a: PaneTicket, b: PaneTicket) => a.number - b.number
 type Place = TicketState | 'uat' | 'needs-you'
 const placeOf = (t: PaneTicket): Place => (t.isNeedsYou ? 'needs-you' : t.state === 'paused' ? 'paused' : t.isUat ? 'uat' : t.state)
 
-export const groupTickets = (tickets: readonly PaneTicket[]): TicketGroups => {
-  const of = (place: Place) => tickets.filter(t => placeOf(t) === place).sort(byNumber)
+// The map's stored working order: the sub-issue numbers of the order read; null when unreadable.
+export const parseOrder = (stdout: string): readonly number[] | null => {
+  let raw: unknown
+  try {
+    raw = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  if (!isRecord(raw) || 'errors' in raw || !isRecord(raw.data) || !isRecord(raw.data.repository)) return null
+  const issue = raw.data.repository.issue
+  const sub = isRecord(issue) ? issue.subIssues : null
+  const nodes = isRecord(sub) ? sub.nodes : null
+  if (!Array.isArray(nodes)) return null
+  const numbers = nodes.map(n => (isRecord(n) ? n.number : null))
+  return numbers.every(isPosInt) ? (numbers as number[]) : null
+}
+
+// Stored position first, then by number for a ticket without one (no order: by number).
+const byOrder = (order: readonly number[]) => {
+  const rank = new Map(order.map((n, i) => [n, i]))
+  const of = (t: PaneTicket) => rank.get(t.number) ?? Number.MAX_SAFE_INTEGER
+  return (a: PaneTicket, b: PaneTicket) => of(a) - of(b) || byNumber(a, b)
+}
+
+export const groupTickets = (tickets: readonly PaneTicket[], order?: readonly number[] | null): TicketGroups => {
+  const of = (place: Place) => tickets.filter(t => placeOf(t) === place).sort(byOrder(order ?? []))
   return { needsYou: of('needs-you'), frontier: of('frontier'), inProgress: of('in-progress'), uat: of('uat'), paused: of('paused'), blocked: of('blocked') }
 }
 

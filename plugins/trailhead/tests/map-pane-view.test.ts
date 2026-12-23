@@ -26,6 +26,7 @@ import {
   parseMaps,
   parseMapsRead,
   parseOpenTotal,
+  parseOrder,
   parseTickets,
   parseUatParents,
   rasterCells,
@@ -166,6 +167,29 @@ test('groupTickets splits by state, ascending by number', () => {
   expect(g.inProgress.map(x => x.number)).toEqual([9])
   expect(g.blocked.map(x => x.number)).toEqual([2, 5])
   expect(g.paused).toEqual([])
+})
+
+test('groupTickets sorts each group by the stored order, then by number for the rest', () => {
+  const t = (number: number, state: 'frontier' | 'blocked') => ({
+    number, title: '', type: null, state, assignees: [], url: '',
+  })
+  const rows = [t(30, 'frontier'), t(5, 'blocked'), t(12, 'frontier'), t(8, 'frontier'), t(7, 'frontier'), t(2, 'blocked')]
+  const g = groupTickets(rows, [30, 5, 99, 12, 2])
+  expect(g.frontier.map(x => x.number)).toEqual([30, 12, 7, 8])
+  expect(g.blocked.map(x => x.number)).toEqual([5, 2])
+  expect(groupTickets(rows, null).frontier.map(x => x.number)).toEqual([7, 8, 12, 30])
+  expect(groupTickets(rows, []).frontier.map(x => x.number)).toEqual([7, 8, 12, 30])
+})
+
+test('parseOrder reads the sub-issue numbers in order; anything unreadable is null', () => {
+  const reply = (nodes: unknown) => ({ data: { repository: { issue: { subIssues: { nodes } } } } })
+  expect(parseOrder(JSON.stringify(reply([{ number: 9 }, { number: 3 }])))).toEqual([9, 3])
+  expect(parseOrder(JSON.stringify(reply([])))).toEqual([])
+  expect(parseOrder('not json')).toBeNull()
+  expect(parseOrder(JSON.stringify({ ...reply([]), errors: [{ message: 'x' }] }))).toBeNull()
+  expect(parseOrder(JSON.stringify({ data: { repository: { issue: null } } }))).toBeNull()
+  expect(parseOrder(JSON.stringify(reply(null)))).toBeNull()
+  expect(parseOrder(JSON.stringify(reply([{ number: 'x' }])))).toBeNull()
 })
 
 test('groupTickets puts a paused ticket in the Paused group only', () => {

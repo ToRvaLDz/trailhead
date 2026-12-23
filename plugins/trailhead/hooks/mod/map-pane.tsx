@@ -36,6 +36,7 @@ import {
   parseMaps,
   parseMapsRead,
   parseOpenTotal,
+  parseOrder,
   parseTickets,
   parseUatParents,
   pressOfRecord,
@@ -83,6 +84,8 @@ const PAGE_SIZE = 100
 const MAPS_QUERY = `query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){issues(first:${MAPS_LIMIT},states:OPEN,labels:["trailhead:map"]){nodes{number title url subIssuesSummary{total completed}}totalCount}whiteboardOpen:issues(states:OPEN,labels:["trailhead:whiteboard"]){totalCount}whiteboardAll:issues(labels:["trailhead:whiteboard"]){totalCount}}}`
 // The open tickets of one label, newest first like `gh issue list`; paged by the module (PAGE_SIZE a page).
 const TICKETS_QUERY = `query($owner:String!,$repo:String!,$label:String!,$after:String){repository(owner:$owner,name:$repo){issues(first:${PAGE_SIZE},after:$after,states:OPEN,labels:[$label],orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title url labels(first:50){nodes{name}}assignees(first:10){nodes{login}}}pageInfo{hasNextPage endCursor}}}}`
+// The map's stored working order. Its own query, so a failure never costs the tickets (#450).
+const ORDER_QUERY = `query($owner:String!,$repo:String!,$map:Int!){repository(owner:$owner,name:$repo){issue(number:$map){subIssues(first:100){nodes{number}}}}}`
 // Every open UAT follow-up with its body and labels, newest first; paged by the module (PAGE_SIZE a page, at
 // most UAT_MAX_PAGES pages). The scope is filtered by the caller: GraphQL's `labels` is any-of.
 const UAT_QUERY = `query($owner:String!,$repo:String!,$after:String){repository(owner:$owner,name:$repo){issues(first:${PAGE_SIZE},after:$after,states:OPEN,labels:["trailhead:uat"],orderBy:{field:CREATED_AT,direction:DESC}){nodes{number body labels(first:50){nodes{name}}}pageInfo{hasNextPage endCursor}}}}`
@@ -126,6 +129,8 @@ const EMPTY: MapPaneData = {
   openTotal: null,
   unverifiedCount: 0,
   isCapped: false,
+  order: null,
+  isOrderStale: false,
   history: null,
   historyAt: null,
   fetchedAt: null,
@@ -279,6 +284,7 @@ const readList = ($: Dollar, pin: RepoPin, target: number, kept: OpenTotal | nul
     gh($, pin, ['issue', 'list', '--label', `trailhead:map-${target}`, '--state', 'all', '--limit', String(HISTORY_LIMIT), '--json', HISTORY_FIELDS]),
     readMaps($, pin, kept),
     readUat($, pin, `trailhead:map-${target}`),
+    gh($, pin, ['api', 'graphql', '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', `map=${target}`, '-f', `query=${ORDER_QUERY}`]),
   ])
 
 // The open tickets of one label as the JSON array `gh issue list --json` prints, so one parser reads both.
@@ -431,7 +437,7 @@ async function fetchMap($: Dollar, pin: RepoPin, token: number, moves: number, w
     await setPane($, { ...EMPTY, maps: before.maps, whiteboard: before.whiteboard, openTotal: before.openTotal, isLoading: true })
   }
 
-  const [[view, list, historyRead, mapsRead, uatParents], mine] = await Promise.all([readList($, pin, target, before.openTotal), readMine($, pin)])
+  const [[view, list, historyRead, mapsRead, uatParents, orderRead], mine] = await Promise.all([readList($, pin, target, before.openTotal), readMine($, pin)])
   const maps = mapsRead.maps ?? before.maps
   const { whiteboard, openTotal } = mapsRead
   await dropClosedView($, mapsRead.maps)
@@ -440,16 +446,19 @@ async function fetchMap($: Dollar, pin: RepoPin, token: number, moves: number, w
   await keepMine($, mine)
 
   const kept = isSameMap ? before : EMPTY
+  // A failed order read keeps the last order of this map and says so; it is never the pane's failure.
+  const readOrder = orderRead.ok ? parseOrder(orderRead.stdout) : null
+  const orderPart = { order: readOrder ?? kept.order, isOrderStale: readOrder === null }
   const failure = !view.ok ? view.reason : !list.ok ? list.reason : null
-  if (failure !== null) return setPane($, { ...kept, maps, whiteboard, openTotal, error: failure, isLoading: false })
+  if (failure !== null) return setPane($, { ...kept, ...orderPart, maps, whiteboard, openTotal, error: failure, isLoading: false })
   const map = view.ok ? parseMap(view.stdout, target) : null
   const tickets = list.ok ? parseTickets(list.stdout) : null
-  if (map === null || tickets === null) return setPane($, { ...kept, maps, whiteboard, openTotal, error: 'gh returned unreadable output', isLoading: false })
+  if (map === null || tickets === null) return setPane($, { ...kept, ...orderPart, maps, whiteboard, openTotal, error: 'gh returned unreadable output', isLoading: false })
 
   // A history that failed alone keeps the last good one of this map (with its own time), never another map's.
   const history = historyRead.ok ? parseHistory(historyRead.stdout) : null
   const historyPart = history !== null ? { history, historyAt: now } : { history: kept.history, historyAt: kept.historyAt }
-  const next: MapPaneData = { map, ...tickets, tickets: withUatParents(tickets.tickets, uatParents), maps, whiteboard, openTotal, ...historyPart, fetchedAt: now, error: null, isLoading: false }
+  const next: MapPaneData = { map, ...tickets, tickets: withUatParents(tickets.tickets, uatParents), maps, whiteboard, openTotal, ...orderPart, ...historyPart, fetchedAt: now, error: null, isLoading: false }
   const isFresh = before.fetchedAt !== null && now - before.fetchedAt < AGE_REFRESH_MS
   if (isFresh && isSameMap && sameValue(shape(before), shape(next))) return
   await setPane($, next)
@@ -1537,8 +1546,8 @@ export function registerMapPane(on: On) {
         </Box>
       )
     }
-    const ticketGroups = (tickets: readonly PaneTicket[], here: TicketScope) => {
-      const groups = groupTickets(tickets)
+    const ticketGroups = (tickets: readonly PaneTicket[], here: TicketScope, order?: readonly number[] | null) => {
+      const groups = groupTickets(tickets, order)
       // In progress first, right under the maps list: what I already hold comes before what to pick up.
       return [
         group('in-progress', 'In progress', groups.inProgress, elsewhereInProgress(mine, here, tickets)),
@@ -1712,10 +1721,15 @@ export function registerMapPane(on: On) {
         {whiteboardRow}
         {totalLine}
         {mapsGroup}
-        {ticketGroups(tickets, { kind: 'map', number: target })}
+        {ticketGroups(tickets, { kind: 'map', number: target }, data.order)}
         {isCurrent && data.error === null && tickets.length === 0 ? (
           <Box key="no-tickets" marginTop={gap}>
             <Text {...dim}>No open tickets. Fog may remain: /trailhead:map</Text>
+          </Box>
+        ) : null}
+        {isCurrent && data.isOrderStale ? (
+          <Box key="order-stale" marginTop={gap}>
+            <Text {...dim}>{data.order === null ? 'order not read: sorted by number' : 'order not refreshed: last known order'}</Text>
           </Box>
         ) : null}
         {isCurrent ? notes(data) : null}

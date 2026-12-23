@@ -73,6 +73,10 @@ export type MapPaneData = {
   tickets: readonly PaneTicket[]
   unverifiedCount: number
   isCapped: boolean
+  // The map's stored working order (sub-issue numbers); null = never read, rows go by number.
+  order: readonly number[] | null
+  // The last order read failed: `order` is the last good one of this map, or null.
+  isOrderStale: boolean
   // The repo's open maps (empty until a first good read, then the last good one).
   maps: readonly MapSummary[]
   // The whiteboard's open and total tickets; null = unknown, the Whiteboard row is drawn name-only.
