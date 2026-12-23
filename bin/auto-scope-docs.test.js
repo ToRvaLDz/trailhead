@@ -16,7 +16,7 @@ const auto = read('skills/trailhead-work/references/auto.md');
 for (const needle of [
   '**Pick the run scope.**', 'trailhead-auto-queue.js', "trailhead-auto-queue.js scopes", '`AskUserQuestion`', 'one map, the whiteboard, or everything',
   '`/trailhead:auto <n>`', 'without asking', 'no delegate option', 'before anything is claimed',
-  'trailhead-auto-queue.js queue --scope', '--skip', '`next`', 'whiteboard last', 'ascending map number', 'oldest workable ticket first',
+  'trailhead-auto-queue.js queue --scope', '--skip', '`next`', 'whiteboard last', 'ascending map number', "first workable ticket in the map's working order",
   'A helper error stops the run', '`drift`', '`resume`', '--map none',
   'each touched map gets a comment with **only its own part**', 'the whiteboard part stays in chat only', 'a map the run never touched gets no comment',
 ]) ok(`auto.md names: ${needle}`, auto.includes(needle));

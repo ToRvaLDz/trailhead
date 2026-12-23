@@ -21,10 +21,19 @@ const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 // --- fake tracker ------------------------------------------------------------
 // issue: { number, title, labels:[names], assignee: 'me'|null, state }
 function makeTracker(init = {}) {
-  const t = { issues: init.issues || [], failOn: init.failOn || null, badJson: init.badJson || null, limit: init.limit || 1000, calls: [] };
+  // order: the stored sub-issue order per map number; ascending when not given.
+  const t = { issues: init.issues || [], order: init.order || {}, failOn: init.failOn || null, badJson: init.badJson || null, limit: init.limit || 1000, calls: [] };
   const res = (stdout, status = 0) => ({ status, stdout, stderr: status ? 'forced failure' : '' });
   t.gh = (args) => {
     t.calls.push(args.join(' '));
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      if (t.failOn === 'order') return res('', 1);
+      if (t.badJson === 'order') return res('not json');
+      const n = Number(args.find((a) => a.startsWith('map=')).slice(4));
+      const stored = t.order[n] || t.issues.filter((i) => i.labels.includes(`trailhead:map-${n}`)).map((i) => i.number).sort((a, b) => a - b);
+      const subIssues = { totalCount: stored.length, nodes: stored.map((number) => ({ number })), pageInfo: { hasNextPage: false } };
+      return res(JSON.stringify({ data: { repository: { issue: { labels: { nodes: [{ name: 'trailhead:map' }] }, subIssues } } } }));
+    }
     if (args[0] !== 'issue' || args[1] !== 'list') return res('', 1);
     const want = [];
     let search = '';
@@ -186,11 +195,47 @@ const base = () => [
   for (let i = 1; i <= 1000; i++) maps.push(map(i));
   ok('a truncated map list fails closed', run(makeTracker({ issues: maps }), ['queue', '--scope', 'everything']).code === 1);
 }
-for (const kind of ['maps', 'frontier', 'paused']) {
+for (const kind of ['maps', 'frontier', 'paused', 'order']) {
   let r = run(makeTracker({ issues: base(), failOn: kind }), ['queue', '--scope', 'everything']);
   ok(`gh failure on ${kind} read is an error`, r.code === 1 && r.json.status === 'error');
   r = run(makeTracker({ issues: base(), badJson: kind }), ['queue', '--scope', 'everything']);
   ok(`bad JSON on ${kind} read is an error`, r.code === 1 && r.json.status === 'error');
+}
+
+// --- working order -----------------------------------------------------------
+const orderCalls = (t) => t.calls.filter((c) => c.startsWith('api graphql'));
+{
+  const issues = [
+    map(2), map(5),
+    tk(11, 'build', ['trailhead:map-2']), tk(12, 'build', ['trailhead:map-2']), tk(13, 'build', ['trailhead:map-2']),
+    tk(14, 'build', ['trailhead:map-2', 'trailhead:paused'], { assignee: 'me' }), tk(15, 'build', ['trailhead:map-2', 'trailhead:paused'], { assignee: 'me' }),
+    tk(30, 'build', ['trailhead:map-5']), tk(31, 'build', ['trailhead:map-5']),
+    tk(40, 'build', ['trailhead:whiteboard']), tk(41, 'build', ['trailhead:whiteboard']),
+  ];
+  // map 5 carries map 2's numbers in reverse too: its order must not leak across
+  const t = makeTracker({ issues, order: { 2: [13, 15, 11, 14], 5: [31, 30, 11, 13] } });
+  let r = run(t, ['queue', '--scope', 'everything', '--repo', 'o/r']);
+  const [two, five, wb] = r.json.groups;
+  ok('tickets follow the stored order, one without a position last', JSON.stringify(nums(two.tickets)) === '[13,11,12]');
+  ok('resume follows it too', JSON.stringify(nums(two.resume)) === '[15,14]');
+  ok('next is the first in the working order', r.json.next.number === 13);
+  ok('each map has its own order', JSON.stringify(nums(five.tickets)) === '[31,30]');
+  ok('the whiteboard stays by number', JSON.stringify(nums(wb.tickets)) === '[40,41]');
+  ok('one order read per map that needs it, with the repo', orderCalls(t).length === 2 && orderCalls(t).every((c) => c.includes('owner=o')));
+  r = run(t, ['queue', '--scope', 'everything', '--skip', '13']);
+  ok('next moves along the order after a skip', r.json.next.number === 11);
+}
+{
+  const t = makeTracker({ issues: [map(2), map(5), tk(11, 'build', ['trailhead:map-2']), tk(30, 'build', ['trailhead:map-5']), tk(31, 'build', ['trailhead:map-5'])] });
+  run(t, ['scopes']);
+  ok('scopes reads no order', orderCalls(t).length === 0);
+  run(t, ['queue', '--scope', 'map:2']);
+  ok('a map with one ticket reads no order', orderCalls(t).length === 0);
+  run(t, ['queue', '--scope', 'everything']);
+  ok('only a map with something to sort is read', orderCalls(t).length === 1 && orderCalls(t)[0].includes('map=5'));
+  const u = makeTracker({ issues: [map(2), tk(14, 'build', ['trailhead:map-2', 'trailhead:paused'], { assignee: 'me' }), tk(15, 'build', ['trailhead:map-2', 'trailhead:paused'], { assignee: 'me' })] });
+  run(u, ['queue', '--scope', 'everything']);
+  ok('two resumable tickets are reason enough', orderCalls(u).length === 1);
 }
 
 // --- scopes ------------------------------------------------------------------

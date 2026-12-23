@@ -14,11 +14,12 @@
 // `trailhead:blocked` label is the source of truth for blockers; this helper adds
 // no dependency logic. The run's own read also skips `trailhead:needs-you` (a ticket
 // a run parked for the human); the human frontier does not. Groups are ordered by
-// map number ascending, the whiteboard last; tickets inside a group ascending by
-// number. `--skip` names the tickets the
-// run already marked needs-you or stopped on; `next` is the lowest ticket of the first
-// group that still has one (null when the scope is drained). A read that hits the
-// 1000 limit fails closed (never a partial queue).
+// map number ascending, the whiteboard last. Tickets of a map follow its working order
+// (trailhead-map-order.js), read only when a map has two or more to sort; whiteboard
+// tickets go by number. `--skip` names the tickets the run already marked needs-you or
+// stopped on; `next` is the first ticket of the first group that still has one (null
+// when the scope is drained). A read that hits the 1000 limit, or a failed order read,
+// fails closed (never a partial or silently reordered queue).
 //
 // Prints exactly one JSON line on stdout:
 //   scopes: {"status":"ok","maps":[{"number","title","frontier"}],"whiteboard":{"frontier"}}
@@ -28,6 +29,7 @@
 
 const { spawnSync } = require('child_process');
 const { gitEnv } = require('./trailhead-git-env.js');
+const { readPositions, byOrder } = require('./trailhead-map-order.js');
 
 const LIMIT = 1000;
 const FRONTIER_SEARCH = 'no:assignee -label:trailhead:blocked -label:trailhead:unverified -label:trailhead:paused';
@@ -104,8 +106,8 @@ function place(openMaps, issues) {
 }
 
 // Pure: openMaps [{number,title}], frontier / paused issues [{number,title,labels}],
-// scope, skip [n]. Returns { groups, drift, next } or { error }.
-function buildQueue(openMaps, frontier, paused, scope, skip) {
+// scope, skip [n], positions Map<map, [n]>. Returns { groups, drift, next } or { error }.
+function buildQueue(openMaps, frontier, paused, scope, skip, positions = new Map()) {
   const skipSet = new Set(skip || []);
   // A needs-you ticket is dropped even when the search index lagged and returned it.
   const live = (list) => list.filter((i) => !skipSet.has(i.number) && !names(i.labels).includes(NEEDS_YOU));
@@ -121,8 +123,8 @@ function buildQueue(openMaps, frontier, paused, scope, skip) {
   }
   const f = place(maps, live(frontier));
   const p = place(maps, live(paused));
-  const sorted = (rows) => [...rows].sort(byNumber);
-  const groups = wantMaps.map((m) => ({ kind: 'map', map: m.number, title: m.title, tickets: sorted(f.byMap.get(m.number)), resume: sorted(p.byMap.get(m.number)) }));
+  const sorted = (rows, order) => [...rows].sort(byOrder(order));
+  const groups = wantMaps.map((m) => ({ kind: 'map', map: m.number, title: m.title, tickets: sorted(f.byMap.get(m.number), positions.get(m.number)), resume: sorted(p.byMap.get(m.number), positions.get(m.number)) }));
   if (wantWhiteboard) groups.push({ kind: 'whiteboard', map: null, title: 'Whiteboard', tickets: sorted(f.whiteboard), resume: sorted(p.whiteboard) });
   const inScope = (d) => (scope === 'everything'
     || (scope === 'whiteboard' && d.whiteboard)
@@ -174,8 +176,16 @@ function main(argv, { gh, stdout, stderr } = {}) {
 
   const paused = readList(run, ['issue', 'list', '--label', 'trailhead:ticket', '--label', 'trailhead:paused', '--assignee', '@me', '--state', 'open', ...lim, '--json', 'number,title,labels', ...R], 'paused claims');
   if (paused.error) return fail(paused.error);
-  const q = buildQueue(maps.rows, frontier.rows, paused.rows, o.scope, o.skip);
-  if (q.error) return fail(q.error);
+  const unordered = buildQueue(maps.rows, frontier.rows, paused.rows, o.scope, o.skip);
+  if (unordered.error) return fail(unordered.error);
+  const positions = new Map();
+  for (const g of unordered.groups) {
+    if (g.kind !== 'map' || (g.tickets.length < 2 && g.resume.length < 2)) continue;
+    const order = readPositions(run, o.repo, g.map);
+    if (order.error) return fail(order.error);
+    positions.set(g.map, order.positions);
+  }
+  const q = buildQueue(maps.rows, frontier.rows, paused.rows, o.scope, o.skip, positions);
   emit({ status: 'ok', scope: o.scope, groups: q.groups, drift: q.drift, next: q.next });
   return 0;
 }
