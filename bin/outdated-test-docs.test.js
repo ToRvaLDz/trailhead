@@ -31,10 +31,12 @@ ok('brief: rule sits under Implement', rule.length > 0);
 for (const sub of [
   'already at the base SHA',
   'does not settle that test',
-  'never one of this ticket\'s own',
+  'never this ticket\'s own commits or choices',
   'stop and report',
   '"Looks out of date" is not enough',
   'Never undo an earlier commit',
+  'already red at the base SHA',
+  'when nothing else would, stop and report',
 ]) {
   ok(`brief: ${sub}`, rule.includes(sub));
 }
@@ -50,7 +52,8 @@ for (const [engine, heading, record] of [
   const bullet = at('Outdated test');
   const report = at('Report');
   ok(`${engine}: the bullet comes before Report`, bullet >= 0 && report > bullet);
-  for (const sub of ['before Verify', 'update it', 'fix the code', 're-spawn', 'autonomous run', record]) {
+  for (const sub of ['before Verify', 'update it', 'fix the code', 're-spawn', 'autonomous run', record,
+    'Verify\'s full run', 'If the evidence does not hold', 'parks the ticket needs-you']) {
     ok(`${engine}: ${sub}`, lines[bullet].includes(sub));
   }
   ok(`${engine}: Report names the outdated test`, lines[report].includes('outdated test'));
