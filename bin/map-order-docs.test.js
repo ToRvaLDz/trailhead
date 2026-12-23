@@ -23,7 +23,8 @@ for (const rel of [
 ]) ok(`${rel} points at map-order.md`, read(rel).includes('map-order.md'));
 
 // the captures carry their own compact copy: the rule file is named only by the drift marker
-for (const rel of ['trailhead-capture/SKILL.md', 'trailhead-capture/references/capture.md']) ok(`${rel} does not load the rule`, !read(rel).includes('_shared/map-order.md'));
+for (const rel of ['trailhead-capture/SKILL.md', 'trailhead-capture/references/capture.md']) ok(`${rel} does not name the rule file`, !/(^|[^-])map-order\.md/.test(read(rel)));
+ok('capture-core.md names the rule file only in its drift marker', read('_shared/capture-core.md').match(/(^|[^-])map-order\.md/gm).length === 1);
 ok('capture-core.md carries the scan', read('_shared/capture-core.md').includes('trailhead-map-order.js show'));
 
 const description = (rel) => /^description: (.*)$/m.exec(read(rel))[1];
