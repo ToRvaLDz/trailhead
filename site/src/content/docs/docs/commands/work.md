@@ -22,7 +22,7 @@ Work the next frontier ticket, or the one you name.
 **What it does**
 
 1. For a named ticket, first checks that it is open. A closed, superseded, out-of-scope or nonexistent number stops right there, before any setup, and trailhead suggests the next step (for a defect in closed work, a new `bug`).
-2. Picks the map (the one you named, else the active map; if several are open and none is active, it asks) and, without a named ticket, takes the recommended one: the ticket that continues or was unblocked by the last one closed, else the one that unblocks the most work, else a logical prerequisite, else the oldest. It names the reason in one line and lists the other ready tickets as alternatives. The handoff at the end of every ticket recommends the next one by the same reasoning, so you never have to ask what comes next.
+2. Picks the map (the one you named, else the active map; if several are open and none is active, it asks) and, without a named ticket, takes the recommended one. It first sets aside every ticket that has a higher-numbered ready ticket ahead of it in the map's [working order](/docs/commands/view#trailheadmap) (and says so, offering to move it up, when that changes the pick); among the rest it takes the ticket that continues or was unblocked by the last one closed, else the one that unblocks the most work, else a logical prerequisite, else the lowest-numbered. It names the reason in one line and lists the other ready tickets as alternatives. The handoff at the end of every ticket recommends the next one by the same reasoning, so you never have to ask what comes next.
 3. Claims the ticket: it locks it for this session, then assigns it to you. If another of your own sessions already holds the lock it stops before changing anything and asks whether to leave it or take it over; on a claim collision with another person it stops and asks.
 4. Resolves isolation. Under the default `isolation: auto` it asks whether you will work more than one ticket at once on this machine (your answer is remembered for the working stretch, and the ask is skipped when the session is already inside the ticket's own worktree); yes gives a `git worktree` (or a `clone` for a submodule repo), no keeps the current checkout. An explicit `none`, `worktree` or `clone` is honoured as set.
 5. Writes the session-ticket marker and syncs the commit-msg hook (see [Hooks](/docs/hooks#commit-msg-hook)).
@@ -168,7 +168,7 @@ Split a ticket that turns out to hold several deliverables into children and sup
 
 **What it does**
 
-1. Proposes the children it would create (each with its title and the screen or feature it ships), what the split costs (each child repeats the full cycle, its acceptance included) and how the original's blockers would be re-pointed. It creates nothing until you say go; even an explicit `/trailhead:split` is not a go-ahead on how.
+1. Proposes the children it would create (each with its title and the screen or feature it ships), what the split costs (each child repeats the full cycle, its acceptance included) and how the original's blockers would be re-pointed. It creates nothing until you say go; even an explicit `/trailhead:split` is not a go-ahead on how. On a map the same confirmation shows the place the children take in the working order: the original's, in the order proposed.
 2. Creates the children, wiring blockers between them at the sibling's real ticket number.
 3. Supersedes the original with a comment listing the children, then closes it.
 
@@ -206,6 +206,8 @@ The reverse of split: merge the open tickets that together make up one screen or
 2. Groups them by deliverable: the tickets that together ship one screen with all its states, or one feature end to end, accepted by one UAT. A cluster that spans two deliverables becomes two proposals, never one larger ticket.
 3. Proposes one group at a time (members, merged title, the deliverable, the cycles saved, how blockers re-point) and applies it only on your explicit yes. It never runs inside `auto`.
 
+On a map the merged ticket takes the highest place its members held in the working order, shown in the proposal.
+
 **What it writes**
 
 - One merged ticket per accepted group, with a `Merged from:` line, the union of the members' outside blockers, and every outside dependent re-pointed onto it. When part of the deliverable already shipped, an `Already delivered:` line names those tickets.
@@ -237,7 +239,7 @@ Run a chosen scope autonomously until a stop condition or exhaustion, in up to 4
 
 1. Asks, before claiming anything and with no delegate option: the run scope (unless `map` is given), the parallel slots (1, 2, 3 or 4, with 2 proposed), and the external review rounds (as configured, 1, 2, 3 or until convergence; skipped when plan review is off or no independent reviewer CLI is installed). The review choice holds for every `build` ticket of the run and overrides `plan_review.rounds` for it.
 2. Recovers an interrupted merge, then resumes first any of your paused or crashed tickets in the scope, each in its own workspace.
-3. Loops over the scope: claims the oldest workable ticket (`build`, `bug`, an AFK `task`, an AFK `research`), resolves it with its normal configured cycle, unblocks dependents, and takes the next one into any free slot, until nothing auto-workable is left. Under everything it works one map at a time by ascending map number, the whiteboard last. Blocked tickets are never queued. This suspends the one-ticket-per-session rule; there is no cap on tickets, time or tokens.
+3. Loops over the scope: claims the first workable ticket in the map's working order (`build`, `bug`, an AFK `task`, an AFK `research`), resolves it with its normal configured cycle, unblocks dependents, and takes the next one into any free slot, until nothing auto-workable is left. Under everything it works one map at a time by ascending map number, the whiteboard last. Blocked tickets are never queued. This suspends the one-ticket-per-session rule; there is no cap on tickets, time or tokens.
 4. With 1 slot, `isolation: auto` and `none` work in the current checkout. Above 1 slot each ticket gets its own `trailhead/t<n>` workspace next to the checkout: a worktree whatever `isolation:` says, an explicit `clone` stays a clone, and a superrepo escalates to a clone.
 5. Under `git: main`, merges each verified worktree slot branch into the local trunk (fast-forward, else a merge commit), never pushed, one at a time after the stale-base check, then resolves the ticket and unblocks its dependents. Under `git: pr`, for clone slots, and for an explicit `worktree` or `clone` in a sequential run, the branch is held: the ticket is marked needs-you for integration, with its branch and workspace kept and listed.
 6. When a slot branch conflicts, aborts the merge (the trunk is untouched), keeps the branch and its workspace, and opens or updates one merge ticket per map (or for the whiteboard) listing each unmerged branch with its ticket, workspace, conflicting files and a suggested merge order. The conflicting ticket stays open, so its dependents stay blocked.

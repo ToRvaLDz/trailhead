@@ -103,7 +103,7 @@ Reclaim a map's sub-issue slots under GitHub's 100-cap, keeping every reference.
 
 **What it writes**
 
-- Only the map's native sub-issue edges. The frontier is computed from labels, not edges, so engine behaviour is unchanged; the `Parent:` line, the Decisions so far pointer and the map label all stay. No ticket body, label or state is touched.
+- Only the map's native sub-issue edges. The frontier is computed from labels, not edges, so engine behaviour is unchanged; the `Parent:` line, the Decisions so far pointer and the map label all stay. No ticket body, label or state is touched. The edge also carries the map's working order: removing closed or orphan edges leaves the order of the others unchanged, and an edge added back goes last, in ascending ticket number.
 - The local `.trailhead/active-map` marker. The dashboard flags a map `near cap · <total>/100` or `at cap` and offers this command; it never prunes on its own.
 
 **Example**

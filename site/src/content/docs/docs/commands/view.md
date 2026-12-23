@@ -3,7 +3,7 @@ title: "View commands"
 description: "map, dashboard, whiteboard, and panel: the renders that show where the work stands."
 ---
 
-The view verbs present state. They change nothing on the tracker, with a few exceptions noted per verb: the dashboard's create-and-pin self-heal, and a map close that only happens on your explicit yes. No isolation workspace is set up for them. Back to the [command index](/docs/commands).
+The view verbs present state. They change nothing on the tracker, with a few exceptions noted per verb: the dashboard's create-and-pin self-heal, a map close that only happens on your explicit yes, and a reorder of a map's tickets that you ask for in words. No isolation workspace is set up for them. Back to the [command index](/docs/commands).
 
 ### /trailhead:map
 
@@ -22,13 +22,13 @@ Show the low-res map: destination, decisions, frontier, fog.
 **What it does**
 
 1. Makes sure the repo's pinned dashboard exists and is pinned (see `dashboard` below), creating or re-pinning it only if needed.
-2. Renders the map by name: Destination; Frontier (takeable now, each with its type, one marked as recommended with its reason, the rest listed as alternatives; whiteboard tickets and paused tickets are excluded); In progress (with who holds each); Paused (tickets set aside on a `PAUSED` checkpoint, with the holder if any; `/trailhead:resume <n>` takes one back); Blocked (with what each waits on, and an advisory line if the written `## Blocked by` differs from the native dependency); Decisions so far; Not yet specified and parked fog (each top-level fog entry numbered for that render so you can name one); Out of scope; and an inbox count.
+2. Renders the map by name, with the tickets of each state group in the map's working order and their numbers visible, and one line recalling the phrase that reorders them: Destination; Frontier (takeable now, each with its type, one marked as recommended with its reason, the rest listed as alternatives; whiteboard tickets and paused tickets are excluded); In progress (with who holds each); Paused (tickets set aside on a `PAUSED` checkpoint, with the holder if any; `/trailhead:resume <n>` takes one back); Blocked (with what each waits on, and an advisory line if the written `## Blocked by` differs from the native dependency); Decisions so far; Not yet specified and parked fog (each top-level fog entry numbered for that render so you can name one); Out of scope; and an inbox count.
 3. Flags any Out of scope line that is really deferred (a gate, a "for now" qualifier, a feature wanted later) and suggests `/trailhead:inbox` to re-route it.
 4. If the map is exhausted (no open tickets and no fog left), says so and asks whether to close the map issue. A yes closes it and refreshes the dashboard; a no leaves it open. It never closes unprompted.
 
 **What it writes**
 
-- Nothing on the map, except the map close when you say yes. The fog numbers are a render-time handle and are never saved into the map body.
+- Nothing on the map, except the map close when you say yes and a reorder you ask for (the tickets' sub-issue position, plus the sub-issue link of a ticket that had none). The fog numbers are a render-time handle and are never saved into the map body.
 - The dashboard, only if it was missing (created and pinned) or unpinned (re-pinned); never a body rewrite on a render.
 - With `<n>`, the local `.trailhead/active-map` marker.
 
@@ -39,6 +39,24 @@ Show the low-res map: destination, decisions, frontier, fog.
 ```
 
 trailhead prints the destination, the frontier tickets you could take now, who holds what, the blocked ones, the settled decisions and the numbered fog.
+
+**Reorder the tickets**
+
+Each map has a working order, separate from the issue numbers: the order of its sub-issues on GitHub. A new ticket goes last. To change it, say it in the chat, with no command:
+
+```
+put #450 before #412
+```
+
+`after` works too, and `put #450 first` places it before the first open ticket. On Codex the skills only run when named, so type `$trailhead put #450 before #412`. The request is its own confirmation, and the new order is shown right after.
+
+The order holds preferences, not dependencies:
+
+- A move that would put a ticket ahead of its own open blocker (or a blocker behind the ticket it blocks) is not done: trailhead names the blocker and asks whether it still holds.
+- When the ticket is already there, nothing moves, and trailhead offers a `Blocked by` if the other one really has to wait.
+- A map holds at most 100 sub-issues. When a move needs a free slot and there is none, trailhead offers `/trailhead:prune`.
+
+The order also guides the recommendation: a ticket that has a higher-numbered ready ticket ahead of it in the order is not recommended until that one is taken. So an older ticket added to a map later counts as behind the others. When that changes the recommendation, trailhead says so and offers to move the ticket up. Whiteboard tickets have no working order.
 
 ### /trailhead:dashboard
 
@@ -124,7 +142,7 @@ None.
 **What it does**
 
 1. Toggles the panel: it opens when closed (`Map panel opened.`) and closes when open (`Map panel closed.`). If the screen cannot place it yet, the panel stays open and the answer says so (`Map panel is open but not shown yet: it appears once the screen can place it.`). In the desktop app a session starts at its first message, so the panel cannot appear on a new session where nothing has been typed; `/trailhead:panel` as that first message opens it.
-2. Shows the active map (`.trailhead/active-map`) as a link with its destination, then its open tickets grouped as In progress, Needs you, Frontier, UAT, Paused and Blocked, each with its count, its own glyph and colour, and a coloured gutter along its rows; In progress comes first, right under the maps list, and also lists your in-progress tickets of every other map and of the whiteboard. A ticket an autonomous run parked for you (it carries `trailhead:needs-you`) appears once, under Needs you (right after In progress), whatever its other state, with its `work` button or holder. A pending UAT follow-up (it carries `trailhead:uat`) appears once, under UAT (unless it also carries `trailhead:needs-you`), with a dim `tests <parent> #n` line naming the ticket it tests and its usual `work` button or holder. A paused ticket (it carries `trailhead:paused`) appears only under Paused (unless it also carries `trailhead:needs-you`), with its holder when assigned and no `work` button. A row is `#n title` (a link to the issue) and its type; every assigned row shows its holder as `@login`, and the ticket in play in this session is marked `▸` and says `this session` in place of its holder, even when another session shares the work-state file. A tracker ticket marked unverified is never listed, only counted in one amber line. With more than one open map, a `Maps · n` list sits under the header with the active map marked `●`; a click on another map only views it (`viewing #n · active #m`, with a `back to active` button). With no active map, the open maps are listed to view. A `Whiteboard` row above the maps list (shown even with a single map, its `N open / M` counts beside it, name-only when the counts cannot be read) switches to the dashboard view: a `Dashboard` title (a link to the pinned `trailhead:dashboard` issue), every open map as a button that opens it, and the whiteboard's open tickets grouped as In progress, Needs you, Frontier, UAT, Paused and Blocked with the same `work` buttons; `map` returns to the map shown before.
+2. Shows the active map (`.trailhead/active-map`) as a link with its destination, then its open tickets grouped as In progress, Needs you, Frontier, UAT, Paused and Blocked (inside a group in the map's working order, then by number for a ticket with no position; if the order cannot be read the tickets still update, the rows keep the last order read or go by number, and a dim line says so), each with its count, its own glyph and colour, and a coloured gutter along its rows; In progress comes first, right under the maps list, and also lists your in-progress tickets of every other map and of the whiteboard. A ticket an autonomous run parked for you (it carries `trailhead:needs-you`) appears once, under Needs you (right after In progress), whatever its other state, with its `work` button or holder. A pending UAT follow-up (it carries `trailhead:uat`) appears once, under UAT (unless it also carries `trailhead:needs-you`), with a dim `tests <parent> #n` line naming the ticket it tests and its usual `work` button or holder. A paused ticket (it carries `trailhead:paused`) appears only under Paused (unless it also carries `trailhead:needs-you`), with its holder when assigned and no `work` button. A row is `#n title` (a link to the issue) and its type; every assigned row shows its holder as `@login`, and the ticket in play in this session is marked `▸` and says `this session` in place of its holder, even when another session shares the work-state file. A tracker ticket marked unverified is never listed, only counted in one amber line. With more than one open map, a `Maps · n` list sits under the header with the active map marked `●`; a click on another map only views it (`viewing #n · active #m`, with a `back to active` button). With no active map, the open maps are listed to view. A `Whiteboard` row above the maps list (shown even with a single map, its `N open / M` counts beside it, name-only when the counts cannot be read) switches to the dashboard view: a `Dashboard` title (a link to the pinned `trailhead:dashboard` issue), every open map as a button that opens it, and the whiteboard's open tickets grouped as In progress, Needs you, Frontier, UAT, Paused and Blocked with the same `work` buttons; `map` returns to the map shown before.
 
    ![The panel viewing another map, with the viewing header and the back to active button](../../../../assets/screenshots/map-panel-viewing.png)
 

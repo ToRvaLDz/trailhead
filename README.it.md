@@ -37,7 +37,7 @@ Un progetto vero non sta in una sessione di un agente. Chiedi «tutta l'app» e 
 
 ## ✨ Cosa ottieni
 
-- **🗺️ Una mappa, non una lista.** Un'idea grande diventa una issue mappa con un ticket figlio per ogni decisione, domanda di ricerca e pezzo di lavoro. Ciò che non sai ancora formulare aspetta nella **fog** finché le risposte precedenti non la diradano.
+- **🗺️ Una mappa, non una lista.** Un'idea grande diventa una issue mappa con un ticket figlio per ogni decisione, domanda di ricerca e pezzo di lavoro. Ciò che non sai ancora formulare aspetta nella **fog** finché le risposte precedenti non la diradano. Ogni mappa ha un ordine di lavoro che cambi dicendolo, per esempio *metti #450 prima di #412*.
 - **⚙️ Il motore giusto per ogni ticket.** Una **decisione** si sceglie con un grilling, una **ricerca** raccoglie un fatto, una **build** si pianifica e si costruisce, un **bug** si riproduce prima di correggerlo.
 - **🤖 Dagli una mappa, torna dopo.** `/trailhead:auto` lavora una mappa senza presidio, fino a quattro slot in parallelo, e lascia un report, i ticket che hanno bisogno di te e i commit da pushare.
 - **👥 Fatto per i team.** Persone e agenti condividono una frontier, un ticket a testa. Metti in pausa, riprendi o dividi un ticket, e porta avanti più mappe affiancate.

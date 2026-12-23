@@ -19,7 +19,7 @@ Each **ticket** is a child issue with a type label and a one-question body. See 
 
 ## Frontier
 
-The **frontier** is the set of open, unassigned tickets whose blockers are all closed and that are not paused: what's takeable right now. You claim a ticket by assigning it to yourself, resolve it with the engine for its type, then record the answer as a comment, close it, and gist it back onto the map.
+The **frontier** is the set of open, unassigned tickets whose blockers are all closed and that are not paused: what's takeable right now. You claim a ticket by assigning it to yourself, resolve it with the engine for its type, then record the answer as a comment, close it, and gist it back onto the map. Each map also has a working order you can [change by saying so](/docs/commands/view#trailheadmap): it ranks the frontier, while real dependencies stay blockers.
 
 ## Fog
 

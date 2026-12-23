@@ -3,7 +3,7 @@ title: "Capture commands"
 description: "todo, seed, idea, note, and bug: one line in, one confirmation out, nothing resolved."
 ---
 
-Capture without breaking flow: one action, one confirmation line, and nothing is resolved. Every capture writes at most one issue and sets up no isolation workspace. For how the five differ in commitment, see [Captures & the whiteboard](/docs/captures). Back to the [command index](/docs/commands).
+Capture without breaking flow: one action, one confirmation line, and nothing is resolved. A ticket that lands on a map goes last in its working order; only when there is a reason to move it, trailhead asks that one question. Every capture writes at most one issue and sets up no isolation workspace. For how the five differ in commitment, see [Captures & the whiteboard](/docs/captures). Back to the [command index](/docs/commands).
 
 Rules shared by all five:
 

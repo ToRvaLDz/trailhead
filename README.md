@@ -37,7 +37,7 @@ A real project doesn't fit in one agent session. Ask for "the whole app" and you
 
 ## ✨ What you get
 
-- **🗺️ A map, not a list.** A big idea becomes one map issue with a child ticket for each decision, research question and piece of work. What you can't phrase yet waits in the **fog** until earlier answers clear it.
+- **🗺️ A map, not a list.** A big idea becomes one map issue with a child ticket for each decision, research question and piece of work. What you can't phrase yet waits in the **fog** until earlier answers clear it. Each map keeps a working order you change by saying so, for example *put #450 before #412*.
 - **⚙️ The right engine per ticket.** A **decision** is grilled to a choice, **research** gathers a fact, a **build** is planned and built, a **bug** is reproduced before it's fixed.
 - **🤖 Hand it a map, come back.** `/trailhead:auto` works a map unattended, in up to four parallel slots, and leaves a report, the tickets that need you, and commits to push.
 - **👥 Built for teams.** Many people and agents share one frontier, one ticket each. Pause, resume or split a ticket, and run several maps side by side.
