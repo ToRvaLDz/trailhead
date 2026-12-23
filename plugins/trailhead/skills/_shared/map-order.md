@@ -21,7 +21,7 @@ Every ticket entering a map is created and wired first, so it is last. Then run 
 
 ## Split and regroup
 
-Split children take the original's place: `move --tickets <children in the proposed order> --at <original>`. A merged ticket takes the highest place among its members: `move --tickets <merged> --at <members>`. The confirmation the user already gives shows the place. Run the move before any original's edge is dropped. Mention any `aheadOfBlockers` it returns: a blocked ticket is skipped until its blocker closes.
+Split children take the original's place: `move --tickets <children in the proposed order> --at <original>`. A merged ticket takes the highest place among its members: `move --tickets <merged> --at <members>`. The confirmation the user already gives shows the place. Run the move before any original's edge is dropped. This placement replaces the entry scan for split and merged tickets: ask no second question about their position. Mention any `aheadOfBlockers` it returns: a blocked ticket is skipped until its blocker closes.
 
 ## At the cap
 
