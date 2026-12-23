@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+// Tests for templates/trailhead-map-order.js. Run: node map-order.test.js
+// No framework: plain asserts. Every `gh` call goes to a fake tracker behind an
+// injected runner (or a fake `gh` on PATH): nothing here touches a real tracker.
+const assert = require('assert');
+const { spawnSync } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+const scriptPath = path.resolve(__dirname, '..', '..', 'templates', 'trailhead-map-order.js');
+const { main, readPositions, byOrder, heldBack } = require(scriptPath);
+
+let passed = 0;
+const ok = (name, cond) => { assert.ok(cond, name); passed++; };
+const same = (name, a, b) => { assert.deepStrictEqual(a, b, name); passed++; };
+
+// --- fake tracker ------------------------------------------------------------
+const MAP = 1;
+const ID = 1000; // REST database id = number + ID
+
+const tk = (number, extra = {}) => ({ number, title: `T${number}`, labels: ['trailhead:ticket', 'trailhead:build', `trailhead:map-${MAP}`], assignee: null, state: 'open', ...extra });
+const tl = (number, ...labels) => tk(number, { labels: [...tk(number).labels, ...labels] });
+
+// edges: the stored sub-issue order (ticket numbers). deps: { n: [blockers of n] }.
+function makeTracker({ issues = [], edges = [], deps = {}, mapLabels = ['trailhead:map'], filler = 0, hasNextPage = false, pageSize = 100, fail = null, reply = null, ignorePatch = false } = {}) {
+  const t = { issues, edges: [...edges], calls: [], writes: [] };
+  // closed sub-issues that only take up slots
+  for (let i = 0; i < filler; i++) t.edges.push(5000 + i);
+  const res = (stdout, status = 0) => ({ status, stdout, stderr: status ? 'forced failure' : '' });
+  const byNumber = (n) => t.issues.find((i) => i.number === n);
+  const fields = (args) => {
+    const o = {};
+    for (let i = 0; i < args.length - 1; i++) {
+      if (args[i] === '-f' || args[i] === '-F') {
+        const [k, ...v] = args[i + 1].split('=');
+        o[k] = { value: v.join('='), typed: args[i] === '-F' };
+      }
+    }
+    return o;
+  };
+  t.gh = (args) => {
+    t.calls.push(args);
+    if (fail && fail(args)) return res('', 1);
+    if (args[0] !== 'api') return res('', 1);
+    if (args[1] === 'graphql') {
+      if (reply !== null) return res(reply);
+      const f = fields(args);
+      if (!f.map || !f.map.typed) return res('', 1); // $map is an Int
+      const subIssues = { totalCount: t.edges.length, nodes: t.edges.slice(0, 100).map((number) => ({ number })), pageInfo: { hasNextPage } };
+      const issue = { labels: { nodes: mapLabels.map((name) => ({ name })) }, subIssues };
+      const query = f.query.value;
+      if (!query.includes('issues(')) return res(JSON.stringify({ data: { repository: { issue } } }));
+      const open = t.issues.filter((i) => i.state === 'open' && i.labels.includes(f.label.value));
+      const from = f.after ? Number(f.after.value) : 0;
+      const nodes = open.slice(from, from + pageSize).map((i) => ({ number: i.number, title: i.title, labels: { nodes: i.labels.map((name) => ({ name })) }, assignees: { totalCount: i.assignee ? 1 : 0 } }));
+      const more = from + pageSize < open.length;
+      return res(JSON.stringify({ data: { repository: { issue, issues: { nodes, pageInfo: { hasNextPage: more, endCursor: more ? String(from + pageSize) : null } } } } }));
+    }
+    const method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET';
+    const url = args.find((a) => a.startsWith('repos/'));
+    let m;
+    if (method === 'GET' && (m = /\/issues\/(\d+)$/.exec(url))) return res(`${Number(m[1]) + ID}\n`);
+    if (method === 'GET' && (m = /\/issues\/(\d+)\/dependencies\/(blocked_by|blocking)$/.exec(url))) {
+      const n = Number(m[1]);
+      const list = m[2] === 'blocked_by' ? (deps[n] || []) : Object.keys(deps).map(Number).filter((k) => deps[k].includes(n));
+      return res(list.map((x) => JSON.stringify({ number: x, state: (byNumber(x) || { state: 'closed' }).state })).join('\n'));
+    }
+    const f = fields(args);
+    const num = (k) => (f[k] && f[k].typed ? Number(f[k].value) - ID : null); // ids are integers: -F only
+    if (method === 'POST' && url.endsWith(`/issues/${MAP}/sub_issues`)) {
+      const n = num('sub_issue_id');
+      if (n === null || t.edges.includes(n) || t.edges.length >= 100) return res('', 1);
+      t.edges.push(n);
+      t.writes.push(['attach', n]);
+      return res('{}');
+    }
+    if (method === 'PATCH' && url.endsWith(`/issues/${MAP}/sub_issues/priority`)) {
+      const n = num('sub_issue_id');
+      const before = num('before_id');
+      const anchor = before === null ? num('after_id') : before;
+      // an id without an edge is refused, as GitHub does
+      if (n === null || anchor === null || !t.edges.includes(n) || !t.edges.includes(anchor) || n === anchor) return res('', 1);
+      t.writes.push(['move', n, before === null ? 'after' : 'before', anchor]);
+      if (!ignorePatch) {
+        const rest = t.edges.filter((x) => x !== n);
+        rest.splice(rest.indexOf(anchor) + (before === null ? 1 : 0), 0, n);
+        t.edges = rest;
+      }
+      return res('{}');
+    }
+    return res('', 1);
+  };
+  return t;
+}
+
+function run(t, argv) {
+  let out = '';
+  let errOut = '';
+  const code = main(argv, { gh: t.gh, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { errOut += s; } } });
+  let json = null;
+  try { json = JSON.parse(out.trim()); } catch { /* not json */ }
+  return { code, out, json, errOut };
+}
+const show = (t, extra = []) => run(t, ['show', '--map', String(MAP), ...extra]);
+const nums = (rows) => rows.map((r) => r.number);
+
+// --- show: order and rows ----------------------------------------------------
+{
+  const issues = [tk(10), tk(11), tk(12), tk(30), tk(20), tl(40, 'trailhead:unverified'), tk(50, { state: 'closed' }),
+    { number: 60, title: 'not a ticket', labels: [`trailhead:map-${MAP}`], assignee: null, state: 'open' }];
+  const t = makeTracker({ issues, edges: [12, 50, 10, 11, 40] });
+  const r = show(t);
+  ok('one JSON line, exit 0', r.code === 0 && r.json.status === 'ok' && r.out.trim().split('\n').length === 1);
+  same('edged tickets in stored order, then the others by number', nums(r.json.tickets), [12, 10, 11, 20, 30]);
+  same('position is the stored place, null without an edge', r.json.tickets.map((x) => x.position), [1, 3, 4, null, null]);
+  same('row shape', r.json.tickets[0], { number: 12, title: 'T12', type: 'build', state: 'frontier', position: 1 });
+  ok('total counts every sub-issue, closed ones too', r.json.map === MAP && r.json.total === 5 && r.json.free === 95);
+  ok('unverified tickets are counted, never listed', r.json.unverified === 1);
+  ok('show only reads', t.writes.length === 0 && t.calls.every((a) => a[1] === 'graphql'));
+}
+
+// --- show: states ------------------------------------------------------------
+{
+  const issues = [tl(10, 'trailhead:paused', 'trailhead:blocked'), tk(11, { labels: tl(11, 'trailhead:blocked').labels, assignee: 'me' }), tk(12, { assignee: 'me' }), tk(13)];
+  const r = show(makeTracker({ issues, edges: [10, 11, 12, 13] }));
+  same('first match wins', r.json.tickets.map((x) => x.state), ['paused', 'blocked', 'claimed', 'frontier']);
+}
+
+// --- show: filter ------------------------------------------------------------
+{
+  const view = (edges, issues = edges.map((n) => tk(n))) => show(makeTracker({ issues, edges })).json;
+  let j = view([401, 404, 405]);
+  same('nothing held back on an ascending order', [j.frontier, j.heldBack], [[401, 404, 405], []]);
+  j = view([404, 405, 401, 429]);
+  same('a lower number behind a higher one is held back', [j.frontier, j.heldBack], [[404, 405, 429], [{ number: 401, behind: 404 }]]);
+  j = view([450, 412, 422]);
+  same('only the first stays', [j.frontier, j.heldBack], [[450], [{ number: 412, behind: 450 }, { number: 422, behind: 450 }]]);
+  j = view([450, 451, 412], [tl(450, 'trailhead:blocked'), tk(451, { assignee: 'x' }), tk(412)]);
+  same('blocked and claimed tickets hold nothing back', [j.frontier, j.heldBack], [[412], []]);
+  same('heldBack is pure over rows', heldBack([{ number: 5, state: 'frontier' }, { number: 3, state: 'frontier' }]), [{ number: 3, behind: 5 }]);
+}
+
+// --- byOrder / readPositions -------------------------------------------------
+{
+  same('byOrder: positions first, then numbers', [30, 9, 5, 7].map((number) => ({ number })).sort(byOrder([7, 30])).map((x) => x.number), [7, 30, 5, 9]);
+  const t = makeTracker({ issues: [], edges: [405, 401] });
+  same('readPositions returns the stored order', readPositions(t.gh, 'o/r', MAP), { positions: [405, 401] });
+  ok('readPositions is one query', t.calls.length === 1);
+  const args = t.calls[0].join(' ');
+  ok('an explicit repo is passed as strings', args.includes('-f owner=o ') && args.includes('-f repo=r ') && args.includes(`-F map=${MAP}`));
+  const u = makeTracker({ edges: [1] });
+  readPositions(u.gh, null, MAP);
+  ok('without a repo gh fills the placeholders', u.calls[0].join(' ').includes('-F owner={owner} -F repo={repo}'));
+  ok('readPositions fails closed', readPositions(makeTracker({ hasNextPage: true }).gh, null, MAP).error);
+}
+
+// --- show: paging ------------------------------------------------------------
+{
+  const issues = [tk(10), tk(11), tk(12)];
+  const t = makeTracker({ issues, edges: [12], pageSize: 2 });
+  same('every page of open tickets is read', nums(show(t).json.tickets), [12, 10, 11]);
+  ok('the second page sends the cursor', t.calls.length === 2 && t.calls[1].includes('after=2'));
+}
+
+// --- show: fail closed -------------------------------------------------------
+{
+  const issues = [tk(10)];
+  const bad = {
+    'a failing gh': { fail: () => true },
+    'unparseable JSON': { reply: 'nope' },
+    'GraphQL errors beside data': { reply: JSON.stringify({ errors: [{ message: 'x' }], data: { repository: { issue: { labels: { nodes: [{ name: 'trailhead:map' }] }, subIssues: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false } } }, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }) },
+    'a missing issue': { reply: JSON.stringify({ data: { repository: { issue: null } } }) },
+    'an issue that is not a map': { mapLabels: ['trailhead:ticket'] },
+    'a missing page info': { reply: JSON.stringify({ data: { repository: { issue: { labels: { nodes: [{ name: 'trailhead:map' }] }, subIssues: { totalCount: 0, nodes: [] } }, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }) },
+    'a further sub-issue page': { hasNextPage: true },
+  };
+  for (const [name, init] of Object.entries(bad)) {
+    const r = show(makeTracker({ issues, ...init }));
+    ok(`${name} is an error, never a partial order`, r.code === 1 && r.json.status === 'error' && r.json.reason && !r.json.tickets);
+    ok(`${name}: no command literal`, !r.json.reason.includes('/trailhead:'));
+  }
+}
+
+// --- usage -------------------------------------------------------------------
+for (const argv of [[], ['bogus'], ['show'], ['show', '--map', 'x'], ['show', '--map', '1', '--bogus'], ['show', '--map', '1', '--repo', 'nope'], ['show', '--map']]) {
+  const t = makeTracker();
+  const r = run(t, argv);
+  ok(`usage error exit 2: ${argv.join(' ')}`, r.code === 2 && r.out === '' && r.errOut && t.calls.length === 0);
+}
+
+// --- end-to-end with a fake gh on PATH ---------------------------------------
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'map-order-'));
+  const binDir = path.join(tmp, 'bin');
+  fs.mkdirSync(binDir);
+  const reply = makeTracker({ issues: [tk(10)], edges: [10] }).gh(['api', 'graphql', '-F', `map=${MAP}`, '-f', 'query=issues(', '-f', `label=trailhead:map-${MAP}`]).stdout;
+  fs.writeFileSync(path.join(binDir, 'gh'), `#!/bin/sh\ncat <<'JSON'\n${reply}\nJSON\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: binDir + path.delimiter + process.env.PATH };
+  const res = spawnSync('node', [scriptPath, 'show', '--map', String(MAP)], { encoding: 'utf8', env });
+  same('e2e: show prints the order', nums(JSON.parse(res.stdout.trim()).tickets), [10]);
+  ok('e2e: usage error exits 2', spawnSync('node', [scriptPath, '--bogus'], { encoding: 'utf8' }).status === 2);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+console.log(`map-order.test.js: ${passed} checks passed`);
