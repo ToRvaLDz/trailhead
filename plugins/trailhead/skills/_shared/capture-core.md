@@ -63,11 +63,12 @@ gh api --method POST repos/{owner}/{repo}/issues/<blocked>/dependencies/blocked_
 gh issue edit <blocked> --add-label "trailhead:blocked"
 ```
 
-Order for a map ticket: the create call (with the `Parent:` line in the body), then the sub-issue edge; read `total` first and, at 100 or more, skip the POST and offer `/trailhead:prune` (the label already attaches the ticket). A whiteboard ticket gets none of the three (no `Parent:`, no edge, no `trailhead:map-<n>`) and needs the whiteboard label ensured first. Where a blocker applies, wire the `## Blocked by` line, the dependency and the label from the same blocker. On a host without a hook bus, read the labels back right after creating and fix them in place with `--add-label` / `--remove-label`. `--add-label "trailhead:blocked"` is only for a ticket that becomes blocked later.
+Order for a map ticket: the create call (with the `Parent:` line in the body), then the sub-issue edge; read `total` first and, at 100 or more, skip the POST and offer `/trailhead:prune` (the label already attaches the ticket). A whiteboard ticket gets none of the three (no `Parent:`, no edge, no `trailhead:map-<n>`) and needs the whiteboard label ensured first. Where a blocker applies, wire the `## Blocked by` line, the dependency and the label from the same blocker. On a host without a hook bus, read the labels back right after creating and fix them in place with `--add-label` / `--remove-label`. `--add-label "trailhead:blocked"` is only for a ticket that becomes blocked later. Once wired, the new ticket is last in the map's working order: run `node <templates>/trailhead-map-order.js show --map <map>`, compare numbers, titles and types only (a doubtful title may open that one ticket), and only with a reason to move it ask one question, never proposing a place ahead of its own blocker (a real dependency is a blocker, not a place). On a yes, `node <templates>/trailhead-map-order.js move --map <map> --tickets <new> --before <m>` (`blocked` names the blocker to report; `no-slot` offers `/trailhead:prune`). One scan and one question per group; an autonomous run only records the suggestion. Helper missing or failing: say the order could not be read and leave the ticket last.
 <!-- core: substrate-commands.md | If it is >= 100, do NOT POST | b15e12da -->
 <!-- core: substrate-commands.md | **Blocker (three moves):** | 69e6ce27 -->
 <!-- core: substrate-commands.md | On a host without a hook bus (Codex) read the labels back | 76415f98 -->
 <!-- core: substrate.md | | Ticket | a child issue | a7e39e16 -->
+<!-- core: map-order.md | Every ticket entering a map is created and wired first | 20b9993f -->
 
 ## Ticket body
 

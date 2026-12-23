@@ -56,6 +56,8 @@ Two facts each get written in three places, all in the same pass, so they can ne
 
 Wire all three in the same pass; a ticket carrying only one or two has drifted. A whiteboard ticket has none of the three: no `Parent:` line, no sub-issue edge, no `trailhead:map-<n>` label.
 
+**Place in the working order.** A new edge lands last in the map's working order. However the ticket got here, once it is wired follow **Placing a ticket that enters a map** in `map-order.md` (one scan, at most one question). Attach the edges of a batch one at a time, in ascending ticket number. The helper is `node <templates>/trailhead-map-order.js`: `show --map <n>` reads the order, `move --map <n> --tickets <csv> (--before <m> | --after <m> | --first | --at <csv>)` changes it.
+
 **Blocker (three moves):**
 1. A `## Blocked by` line in the ticket body, naming and linking the real blocker ticket.
 2. The native dependency:

@@ -285,6 +285,16 @@ ok('codex: _shared/ticket-language.md projected', fs.existsSync(path.join(codexD
 for (const cl of ['trailhead', 'trailhead-chart', 'trailhead-work', 'trailhead-view', 'trailhead-capture', 'trailhead-manage']) {
   ok(`codex: ${cl}/../_shared/ticket-language.md resolves as a sibling`, fs.existsSync(path.join(codexDir, 'skills', cl, '..', '_shared', 'ticket-language.md')));
 }
+// #450: the working-order rule, its helper and the reorder route reach Codex with no
+// projection change (_shared/ and templates/ are copied, SKILL.md converted).
+ok('codex: _shared/map-order.md projected', fs.existsSync(path.join(codexDir, 'skills', '_shared', 'map-order.md')));
+ok('codex: the map-order helper is byte-identical to its source',
+  fs.readFileSync(path.join(codexDir, 'skills', 'trailhead', 'templates', 'trailhead-map-order.js'), 'utf8')
+  === fs.readFileSync(path.join(repoRoot, 'plugins', 'trailhead', 'templates', 'trailhead-map-order.js'), 'utf8'));
+for (const cl of ['trailhead', 'trailhead-view']) {
+  const src = fs.readFileSync(path.join(codexDir, 'skills', cl, 'SKILL.md'), 'utf8');
+  ok(`codex: ${cl} SKILL.md carries the reorder route`, /reorder a map's tickets/i.test(src) && src.includes('put #450 before #412'));
+}
 // The single source states the rule's substance: the canonical config key AND
 // the decoupling clause (the heart of the rule), not merely a heading.
 const ticketLangSourcePath = path.join(sourceSkillsDir, '_shared', 'ticket-language.md');

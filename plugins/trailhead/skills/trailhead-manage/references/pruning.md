@@ -2,7 +2,7 @@
 
 `/trailhead:prune [map]` reclaims native sub-issue slots on a map that is near or at **GitHub's hard cap of 100 native sub-issues per issue**, so new tickets can keep attaching to the map's visual sub-issue tree. It never loses anything from the record: it drops only the **native edge**, and every reference stays (the ticket's `Parent:` line, the map's `Decisions so far` pointer, and the `trailhead:map-<n>` label).
 
-**Why this is safe.** The frontier is computed from the `trailhead:map-<n>` **label**, never from the native edge (see `../../_shared/substrate.md`). So the native sub-issue edge is purely GitHub's visual rendering: dropping the edge of a closed ticket, or of an open ticket that no longer belongs to this map, changes nothing in engine behaviour (selection, blocking, resolution). Only GitHub's sub-issue tree and progress bar are affected, and a dropped edge can always be re-added later.
+**Why this is safe.** The frontier is computed from the `trailhead:map-<n>` **label**, never from the native edge (see `../../_shared/substrate.md`). The edge is GitHub's visual rendering and also carries the map's working order (`../../_shared/map-order.md`). Dropping the edge of a closed ticket, or of an open ticket that no longer belongs to this map, leaves blocking, resolution and the order of the other tickets unchanged, and a dropped edge can always be re-added later. A missing edge added back returns last, so add them in ascending ticket number.
 
 ## 1. Resolve the target map
 

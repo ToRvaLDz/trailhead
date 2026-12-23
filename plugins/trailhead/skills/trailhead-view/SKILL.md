@@ -1,11 +1,11 @@
 ---
 name: trailhead-view
 user-invocable: false
-description: "trailhead view cluster: the read-only renders of the trailhead surface. Show the low-res map: destination, decisions, frontier, fog (map); regenerate and show the pinned per-repo dashboard indexing every open map plus the whiteboard (dashboard); show the whiteboard of loose map-less tickets (whiteboard). A cohesion cluster of the trailhead skill split, loading the shared `_shared/` core; reached through the `/trailhead:<verb>` command wrappers. Not auto-invoked: it runs only when one of these verbs is dispatched."
+description: "trailhead view cluster: the read-only renders of the trailhead surface. Show the low-res map: destination, decisions, frontier, fog (map), and reorder a map's tickets on request, e.g. put #450 before #412; regenerate and show the pinned per-repo dashboard indexing every open map plus the whiteboard (dashboard); show the whiteboard of loose map-less tickets (whiteboard). A cohesion cluster of the trailhead skill split, loading the shared `_shared/` core; reached through the `/trailhead:<verb>` command wrappers. Not auto-invoked: it runs only when one of these verbs is dispatched."
 argument-hint: "[map|dashboard|whiteboard] [map]"
 ---
 
-`trailhead-view` is the **view cluster** of the trailhead skill: the read-only renders of the trailhead surface. `map` renders the low-res map (destination, decisions, frontier, fog); `dashboard` regenerates and shows the pinned per-repo index of every open map plus the whiteboard; `whiteboard` renders the loose, map-less tickets. These verbs present state; they change nothing on the tracker, except: the dashboard's create-and-pin self-heal, and a user-confirmed map close (the `map` render's exhaustion check for the map it renders, and the dashboard render / self-heal advisory's offer to close any other exhausted-but-open map). Everything lives on the GitHub Issues; the repo holds code only.
+`trailhead-view` is the **view cluster** of the trailhead skill: the read-only renders of the trailhead surface. `map` renders the low-res map (destination, decisions, frontier, fog); `dashboard` regenerates and shows the pinned per-repo index of every open map plus the whiteboard; `whiteboard` renders the loose, map-less tickets. These verbs present state; they change nothing on the tracker, except: the dashboard's create-and-pin self-heal, a reorder of a map's tickets the user asks for in words (**Reorder a map's tickets** below), and a user-confirmed map close (the `map` render's exhaustion check for the map it renders, and the dashboard render / self-heal advisory's offer to close any other exhausted-but-open map). Everything lives on the GitHub Issues; the repo holds code only.
 
 ## Load first, in order
 
@@ -15,7 +15,7 @@ These are read-only renders: no isolation workspace is set up.
 
 ## Routing: verb to engine
 
-The **first word** of the arguments is the verb; the rest is an optional map selector.
+The **first word** of the arguments is the verb; the rest is an optional map selector. A request to reorder tickets carries no verb: it goes to **Reorder a map's tickets** below.
 
 - **`map [map]`** to the **Render the map** engine below.
 - **`dashboard`** to the **Render the dashboard** engine below.
@@ -29,7 +29,7 @@ A single `trailhead:map` issue is the canonical artifact: an **index**, not a st
 
 **`map`** renders it at low resolution as a read-only view (it changes nothing on the map itself, except the user-confirmed close in the exhaustion check below), the map body plus the live ticket state, by name. **Pick which map** if the repo has several open: use the one the user named (`map <n>` shows that one and makes it active), else the active map (`.trailhead/active-map`); with no active map and more than one open, list them and ask which. See **Multiple maps on one repo** in `../_shared/multi-map.md`.
 
-Render, by name:
+Render, by name. In the Frontier, In progress, Paused and Blocked groups the tickets follow the map's working order (`node <templates>/trailhead-map-order.js show --map <n>`, see `../_shared/map-order.md`), each with its number visible; if it cannot be read, say so and list by number. Under the map, one line recalls the phrase that reorders, e.g. *put #450 before #412*.
 - **Destination**: the one-line where-we're-headed.
 - **Frontier**: takeable now (open, unassigned, not blocked/unverified, **not** `trailhead:paused`, and **not** `trailhead:whiteboard`, which has its own view), each with its type. List every frontier ticket and mark **one as recommended** with its one-line reason (see **Recommend the next ticket, reasoned** in `../_shared/substrate.md`); the rest stay listed as alternatives.
 - **In progress**: claimed tickets, with who holds each.
@@ -65,6 +65,10 @@ The map body it renders (the sections are matched by their **text**; the emoji a
 ```
 
 So `Decisions so far` / `Not yet specified` / `Out of scope` refer to these blocks throughout.
+
+## Reorder a map's tickets
+
+A request in words such as `put #450 before #412`, `put #450 after #412` or `put #450 first` changes the working order of a map; there is no verb for it. Follow **Moving on request** in `../_shared/map-order.md`: the request is its own confirmation, the helper checks blockers and slots before writing, and the new order is shown right after.
 
 ## Render the dashboard: `dashboard`
 
