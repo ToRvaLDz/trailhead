@@ -272,8 +272,8 @@ const frows = [
     { commits: 'a', tests: 't', deviations: 'none', choices: 'retry count: 3, the PLAN named none\nfile layout: one module, small', 'tried and dropped': 'none', blockers: 'none' }, null]],
   ['missing required field (tried and dropped)', EX, 'status: done\ncommits: a\ntests: t\ndeviations: none\nchoices: none\nblockers: none\n', ['reask', null, 'fields']],
   ['fix: missing tried and dropped', 'fix', 'status: done\ncommits: a\ntests: t\ndeviations: none\nchoices: none\nblockers: none\n', ['reask', null, 'fields']],
-  ['tried and dropped after blockers is returned whole, not absorbed', EX, 'status: done\ncommits: a\ntests: t\ndeviations: none\nchoices: none\nblockers: none\ntried and dropped:\nvendor/csv.js: the chunk boundary test fails, a quoted newline is lost\nregex split: cannot read quoted commas\n', ['accept', 'done', null,
-    { commits: 'a', tests: 't', deviations: 'none', choices: 'none', blockers: 'none', 'tried and dropped': 'vendor/csv.js: the chunk boundary test fails, a quoted newline is lost\nregex split: cannot read quoted commas' }, null]],
+  ['multi-line tried and dropped is returned whole and leaves blockers alone', EX, 'status: done\ncommits: a\ntests: t\ndeviations: none\nchoices: none\ntried and dropped:\nvendor/csv.js: the chunk boundary test fails, a quoted newline is lost\nregex split: cannot read quoted commas\nblockers: none\n', ['accept', 'done', null,
+    { commits: 'a', tests: 't', deviations: 'none', choices: 'none', 'tried and dropped': 'vendor/csv.js: the chunk boundary test fails, a quoted newline is lost\nregex split: cannot read quoted commas', blockers: 'none' }, null]],
   ['no fields at all', 'debug', 'status: found\nThe cause is X.\n', ['reask', null, 'fields']],
   ['done with blockers', EX, fullImpl('done', 'a flagged package'), ['reask', null, 'fields']],
   ['partial without blockers', EX, fullImpl('partial', 'none'), ['reask', null, 'fields']],
@@ -298,6 +298,10 @@ const frows = [
   ['grilling: ready is an unknown token', 'grill', 'status: ready\nsettled: none\nfrontier: none\namendments: none\nconflicts: none\n', ['reask', null, 'unknown-token']],
   ['the same label twice', EX, fullImpl('done', 'none', 'tests: again\n'), ['reask', null, 'fields']],
 ];
+// A done report written in the contract's own field order, then stray prose: blockers is last,
+// so its `none` invariant catches the prose.
+const contractOrder = CONTRACTS.implementing.required.map((f) => `${f}: none\n`).join('');
+frows.push(['stray prose after a report in contract order reasks', EX, `status: done\n${contractOrder}Note: hi\n`, ['reask', null, 'fields']]);
 for (const [name, technique, input, expected] of frows) {
   const r = checkReport(input, technique);
   const [action, verdict, problem, fields, body, normalised] = expected;

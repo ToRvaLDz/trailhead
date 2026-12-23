@@ -46,7 +46,7 @@ has('brief rule', lineStarting(brief, '**Dropped approaches.**'), [
   'when you drop it', 'Do not retry a listed approach', 'even when the PLAN', 'no longer holds',
   '`choices:` line', 'do not repeat',
 ]);
-has('brief report', sectionOf(brief, '## Report'), ['`blockers:`, `tried and dropped:`']);
+has('brief report', sectionOf(brief, '## Report'), ['`choices:`, `tried and dropped:`, `blockers:`']);
 
 // --- the orchestrator, in each engine on its own ----------------------------------------
 for (const [engine, heading] of [['build', '## `build`'], ['bug', '## `bug`']]) {

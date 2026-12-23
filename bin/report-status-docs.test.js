@@ -211,7 +211,7 @@ for (const [label, step] of [['Execute', execute], ['Fix', fixStep]]) {
 ok('both Verify steps pass the checker-returned record to the goal check',
   (engines.match(/passed the choices and deviations record from the checker-returned list \(latest `EXECUTE` comment only in a resumed session\)/g) || []).length === 2);
 ok('brief: choices after deviations, replaces:, the record already recorded is not repeated',
-  has(brief, '`deviations:`, `choices:`, `blockers:`', '`<what>: <why>`', '(replaces: <the earlier what>)', 'do not repeat them', 'the choices and deviations already recorded for this ticket'));
+  has(brief, '`deviations:`, `choices:`, `tried and dropped:`, `blockers:`', '`<what>: <why>`', '(replaces: <the earlier what>)', 'do not repeat them', 'the choices and deviations already recorded for this ticket'));
 ok('verify.md: each choice in force is a consistent | contradicts claim, met / unmet',
   has(verify, '`choice: <what> · consistent | contradicts <map decision link or acceptance criterion>`', '`consistent` is `class: met`', '`contradicts` is `class: unmet`',
     '`choices: none` adds no claim', 'no passed choices'));
