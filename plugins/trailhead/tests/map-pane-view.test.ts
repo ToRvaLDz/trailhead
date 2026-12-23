@@ -171,7 +171,7 @@ test('groupTickets splits by state, ascending by number', () => {
 
 test('groupTickets sorts each group by the stored order, then by number for the rest', () => {
   const t = (number: number, state: 'frontier' | 'blocked') => ({
-    number, title: '', type: null, state, assignees: [], url: '',
+    number, title: '', type: null, state, assignees: [], url: '', isUat: false, isNeedsYou: false, uatOf: null,
   })
   const rows = [t(30, 'frontier'), t(5, 'blocked'), t(12, 'frontier'), t(8, 'frontier'), t(7, 'frontier'), t(2, 'blocked')]
   const g = groupTickets(rows, [30, 5, 99, 12, 2])
