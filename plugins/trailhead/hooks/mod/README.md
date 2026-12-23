@@ -137,7 +137,8 @@ projection leaves the `panel` verb out (`CODEX_MOD_ONLY_VERBS` in `bin/lib/codex
   colour too: in the terminal a `│ ` on each of its lines, on the desktop one bar as tall as the block; the lines under the row are indented past it. A row is `#n title`
   (a link to the issue) and the type (`build` cyan, `decision` orange, any other dim; dim on a blocked row). The unverified-count line is amber. Every assigned row shows its holder as `@login`; the ticket
   in play in this session is marked `▸` in the accent and says `this session` in place of its holder;
-  blocked rows are dim. `In progress` is global for you: after the shown scope's own claimed tickets it lists your
+  blocked rows are dim. Inside each group the tickets follow the map's stored working order (the native sub-issue position),
+  then by number for a ticket with no position; the whiteboard stays by number. `In progress` is global for you: after the shown scope's own claimed tickets it lists your
   open in-progress tickets (assigned to the `gh` login) of every other open map and of the whiteboard, each with a dim
   `on map #<n> <title>` or `on whiteboard` line under it, in the map view and the Dashboard view alike (never a
   ticket the view already lists; paused, blocked, UAT and needs-you ones stay in their own scope's groups). The login is
@@ -287,6 +288,8 @@ projection leaves the `panel` verb out (`CODEX_MOD_ONLY_VERBS` in `bin/lib/codex
   and `gh issue list --label <label> --state open` runs once instead. The UAT-parent read joins the open list on
   GraphQL (above), with no search fallback. Only the history (`--state all`) stays on `gh issue list` (search-backed): it can
   trail a write by seconds, which the follow-up read below covers.
+  The working order is one extra GraphQL read (`subIssues` of the shown map) with its own failure: the tickets still update,
+  the last good order of the same map stays (or the rows go by number), and a dim line says so.
 - **Which repo**: the one the session started in, pinned (`repo-pin.ts`) when `$.session.repo()` has a
   remote of the form host/owner/name (github.com or an Enterprise host, any ssh/https form). The pinned root
   is the checkout's own toplevel (`git rev-parse --show-toplevel` in the session's project root), so a
@@ -303,8 +306,8 @@ projection leaves the `panel` verb out (`CODEX_MOD_ONLY_VERBS` in `bin/lib/codex
   `session.start`, `turn.complete`, a Bash call that writes to the tracker, the `refresh` button, and a slow
   timer started on open. A write is `gh issue edit|close|create|comment|reopen|delete|transfer`, a `gh api` call on a
   `repos/.../issues` path with a write method (`-X`/`--method` POST, PATCH, PUT, DELETE) or an implicit POST
-  (`-f`, `-F`, `--field`, `--raw-field`, `--input`) and no `-X GET`, or the `trailhead-issue-body.js` helper
-  (`GH_ISSUE_WRITE`), outside any heredoc body (`isTrackerWrite`: a body is data, so a `gh issue close` line in a
+  (`-f`, `-F`, `--field`, `--raw-field`, `--input`) and no `-X GET`, the `trailhead-issue-body.js` helper
+  or `trailhead-map-order.js move` (`GH_ISSUE_WRITE`), outside any heredoc body (`isTrackerWrite`: a body is data, so a `gh issue close` line in a
   `cat <<EOF` writes nothing; quoted text is not told apart, so a write verb inside quotes still counts: an extra read, never a lost write); reads never refresh. Never two fetches inside `MIN_REFRESH_MS` (save the turn-end read below): a request inside the floor
   keeps one trailing refresh for the rest of it. A write that reads at once also arms that trailing refresh, so one
   more read follows when the floor ends, after the search index (the history) caught up; a burst of writes still costs one
