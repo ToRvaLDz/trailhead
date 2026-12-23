@@ -55,7 +55,8 @@ for (const [engine, heading, record] of [
   ok(`${engine}: the bullet comes before Report`, bullet >= 0 && report > bullet);
   for (const sub of ['before Verify', 'update it', 'fix the code', 're-spawn', 'autonomous run', record,
     'Verify\'s full run', 'If the evidence does not hold', 'parks the ticket needs-you',
-    'or if fixing the code would undo an earlier commit', 'already red at the base SHA']) {
+    'or if fixing the code would undo an earlier commit', 'already red at the base SHA',
+    'red at the base, and the user decides']) {
     ok(`${engine}: ${sub}`, lines[bullet].includes(sub));
   }
   ok(`${engine}: Report names the outdated test`, lines[report].includes('outdated test'));
