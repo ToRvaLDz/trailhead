@@ -59,7 +59,8 @@ for (const [engine, heading] of [['build', '## `build`'], ['bug', '## `bug`']]) 
   has(`${engine} dropped`, report.slice(report.indexOf('**Dropped approaches.**')), [
     "`fields['tried and dropped']` of every spawn", 'append-only', 'third section', 'after `deviations:`',
     "`none` adds no entry", 'an empty list reads `none`', 'Every re-spawn gets the list',
-    'starts from the `PAUSED` list, in its order', 'latest `EXECUTE` section', 'compared verbatim',
+    'starts from the `<approach>: <evidence>` lines (only those, never the `last spawn:` line)',
+    'of the latest `PAUSED` whose list is not `unknown`, in its order', 'latest `EXECUTE` section', 'compared verbatim',
     'On the inline route', 'as it drops it',
   ]);
 }
@@ -77,14 +78,14 @@ const readBack = rule.slice(rule.indexOf('**Read (resume)**'));
 has('teamwork record', record, [
   '`Tried and dropped:`', '`<approach>: <evidence>`', '`Tried and dropped: none`',
   'tried during execution', '`Ruled out:`', 'the whole ticket', 'since the last `EXECUTE` comment',
-  'earlier `PAUSED`', 'one line linking its comment', 'never a copy of its findings',
+  'the latest earlier `PAUSED` whose list is not `unknown`, carried forward', 'linked once', 'one line linking its comment', 'never a copy of its findings',
   '`last spawn: returned no report, its dropped approaches are not known`', 'never `none`',
   'reconstructed after a crash writes `Tried and dropped: unknown`',
   'the bare word `unknown` is reserved for the next case',
 ]);
 has('teamwork read', readBack, [
   'after the **Checkpoint base** comparison and before any edit', 'the `VERIFY` comments it links',
-  'latest `EXECUTE` comment', 'On `unknown`', '`PAUSED` comment before it', 'red `VERIFY` comments',
+  'latest `EXECUTE` comment', 'On `unknown`', 'the list of the latest earlier `PAUSED` that is not `unknown`', 'red `VERIFY` comments',
   'Do not retry a listed approach unless', 'no longer holds', 'say it in one line',
   'to the executor spawn', 'without the list resumes as today',
 ]);
