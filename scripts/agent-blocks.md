@@ -45,7 +45,7 @@ Never `cd` (or `pushd`/`env -C`) into a directory first; the full rule is in `_s
 - `tests:` the command you ran and its result.
 - `deviations:` where you departed from what the PLAN (or the DIAGNOSIS) states, or `none`. Departures only, never a gap the PLAN left open.
 - `choices:` the decisions you took that the PLAN (or the DIAGNOSIS) left open (a default value, an error-handling policy, a file layout, a dependency version, a name), one per line as `<what>: <why>`, or `none`.
-- `blockers:` `none` when `done`. Otherwise one entry per blocker: each flagged package with its exact install command and the evidence that flagged it, each infeasible mockup element with why, each outdated test with the assertion and what contradicts it, each foreign change in the way.
+- `blockers:` `none` when `done`. Otherwise one entry per blocker: each flagged package with its exact install command and the evidence that flagged it, each infeasible mockup element with why, each outdated test, or one only an undo would fix, with the assertion and what contradicts it, each foreign change in the way.
 - `fidelity:` required when a mockup was passed: every element and state of the approved mockup, `element/state -> reproduced | infeasible (why)`.
 - `surfaced scope:` new scope you found and did not work, if any.
 <!-- /trailhead:agent-block implementing -->

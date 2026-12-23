@@ -36,11 +36,12 @@ for (const sub of [
   '"Looks out of date" is not enough',
   'Never undo an earlier commit',
   'already red at the base SHA',
-  'when nothing else would, stop and report',
+  'unless the PLAN (or the DIAGNOSIS) asks for it',
+  'when nothing else would fix a test your change turned red, stop and report',
 ]) {
   ok(`brief: ${sub}`, rule.includes(sub));
 }
-ok('brief: Report names each outdated test', sectionOf(brief, '## Report').includes('each outdated test'));
+ok('brief: Report names each outdated test', sectionOf(brief, '## Report').includes('each outdated test, or one only an undo would fix,'));
 
 // The orchestrator move, in each engine on its own.
 for (const [engine, heading, record] of [
@@ -53,11 +54,16 @@ for (const [engine, heading, record] of [
   const report = at('Report');
   ok(`${engine}: the bullet comes before Report`, bullet >= 0 && report > bullet);
   for (const sub of ['before Verify', 'update it', 'fix the code', 're-spawn', 'autonomous run', record,
-    'Verify\'s full run', 'If the evidence does not hold', 'parks the ticket needs-you']) {
+    'Verify\'s full run', 'If the evidence does not hold', 'parks the ticket needs-you',
+    'or if fixing the code would undo an earlier commit', 'already red at the base SHA']) {
     ok(`${engine}: ${sub}`, lines[bullet].includes(sub));
   }
   ok(`${engine}: Report names the outdated test`, lines[report].includes('outdated test'));
 }
+
+// The autonomous run parks what the bullet leaves to the human.
+const auto = read(references, 'auto.md');
+ok('auto.md: points at the bullet', auto.includes('**Outdated test** bullet'));
 
 // The blockers line of the agent block, source and generated.
 for (const file of [
@@ -66,12 +72,13 @@ for (const file of [
   path.join(plugin, 'agents', 'trailhead-fix.md'),
 ]) {
   const line = read(file).split('\n').find((l) => l.startsWith('- `blockers:` `none`')) || '';
-  ok(`${path.basename(file)}: blockers name each outdated test`, line.includes('each outdated test'));
+  ok(`${path.basename(file)}: blockers name each outdated test`, line.includes('each outdated test, or one only an undo would fix,'));
 }
 
 for (const [name, text] of Object.entries({
   'executor-brief.md': brief,
   'ticket-engines.md': engines,
+  'auto.md': auto,
   'agent-blocks.md': read(root, 'scripts', 'agent-blocks.md'),
   'trailhead-executor.md': read(plugin, 'agents', 'trailhead-executor.md'),
   'trailhead-fix.md': read(plugin, 'agents', 'trailhead-fix.md'),
