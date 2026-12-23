@@ -80,6 +80,7 @@ has('teamwork record', record, [
   'earlier `PAUSED`', 'one line linking its comment', 'never a copy of its findings',
   '`last spawn: returned no report, its dropped approaches are not known`', 'never `none`',
   'reconstructed after a crash writes `Tried and dropped: unknown`',
+  'the bare word `unknown` is reserved for the next case',
 ]);
 has('teamwork read', readBack, [
   'after the **Checkpoint base** comparison and before any edit', 'the `VERIFY` comments it links',

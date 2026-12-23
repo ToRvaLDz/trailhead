@@ -66,7 +66,7 @@ Switching away from a ticket mid-work (to clear a blocker, chase an urgent bug, 
   - **Record (pause)**: the `PAUSED` comment carries `Tried and dropped:` with one line per approach tried during execution, `<approach>: <evidence>` (never one already under a `Ruled out:` line), or `Tried and dropped: none`.
     - The list covers the whole ticket: the ticket's record (**Dropped approaches** in `../trailhead-work/references/ticket-engines.md`), what an inline session dropped since the last `EXECUTE` comment, and the entries of an earlier `PAUSED`, carried forward (a resume reads only the latest one).
     - Each `VERIFY` round that came back red is one line linking its comment, never a copy of its findings.
-    - A spawn interrupted before it returned a report adds the line `last spawn: returned no report, its dropped approaches are not known`, never `none`.
+    - A spawn interrupted before it returned a report adds the line `last spawn: returned no report, its dropped approaches are not known`, never `none`. It is not `unknown`: the bare word `unknown` is reserved for the next case.
     - A checkpoint reconstructed after a crash writes `Tried and dropped: unknown`.
   - **Read (resume)**, after the **Checkpoint base** comparison and before any edit: the list, the `VERIFY` comments it links and the `tried and dropped` section of the latest `EXECUTE` comment.
     - On `unknown`, also read the list of the `PAUSED` comment before it and any red `VERIFY` comments.
