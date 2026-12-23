@@ -20,8 +20,8 @@
 //
 // `move` places the tickets consecutively in the order given (`--at` takes the highest
 // place held by the listed tickets, for a split or a merge). The resulting order is
-// simulated and checked before any write: open blockers inside the map, then whether
-// the relation already holds, then the free slots. Only the edge-less tickets at or
+// checked before any write: whether the relation already holds (not for `--at`), then
+// the open blockers inside the map, then the free slots. Only the edge-less tickets at or
 // before the last moved one get an edge; an id of a ticket with no edge is never sent.
 //
 // Prints exactly one JSON line on stdout:
@@ -249,6 +249,9 @@ function holds(current, tickets, mode, targets) {
   return current.every((n, i) => tickets.includes(n) || i > at[at.length - 1]);
 }
 
+// Whether the move would change nothing. `--at` always writes.
+const alreadyThere = (current, tickets, mode, targets) => mode !== 'at' && holds(current, tickets, mode, targets);
+
 // Where the first moved ticket is anchored: the neighbour that has an edge, the one
 // before it for `--after`, the one behind it otherwise.
 function anchorOf(order, tickets, mode, edged) {
@@ -265,11 +268,11 @@ function planMove({ rows, tickets, mode, targets, blockedBy = {}, blocking = {},
   const bad = checkTickets(rows, tickets, targets);
   if (bad) return { status: 'error', reason: bad };
   const current = rows.map((r) => r.number);
+  if (alreadyThere(current, tickets, mode, targets)) return { status: 'already' };
   const order = simulate(current, tickets, mode, targets);
   const titled = (c) => ({ ...c, title: rows[current.indexOf(c.blocker)].title });
   const { refused, ahead } = inversions({ current, order, tickets, mode, blockedBy, blocking });
   if (refused.length) return { status: 'blocked', conflicts: refused.map(titled) };
-  if (mode !== 'at' && holds(current, tickets, mode, targets)) return { status: 'already' };
   const edged = new Set(rows.filter((r) => r.position !== null).map((r) => r.number));
   const last = Math.max(...tickets.map((n) => order.indexOf(n)));
   const attach = order.slice(0, last + 1).filter((n) => !edged.has(n));
@@ -336,6 +339,8 @@ function move(run, o) {
   if (m.error) return m;
   const bad = checkTickets(m.rows, o.tickets, o.targets);
   if (bad) return { error: bad };
+  // answered before the dependency reads: nothing would move
+  if (alreadyThere(m.rows.map((r) => r.number), o.tickets, o.mode, o.targets)) return { status: 'already' };
   const deps = { blocked_by: {}, blocking: {} };
   for (const n of o.tickets) {
     for (const kind of Object.keys(deps)) {

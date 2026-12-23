@@ -274,7 +274,7 @@ for (const [mover, flag, target, order, need] of TABLE) {
   // stored order T(10) Y(11) B(12) X(20); X is blocked by B
   const four = (deps, edges = [10, 11, 12, 20]) => makeTracker({ issues: [tk(10), tk(11), tk(12), tk(20)], edges, deps });
   let t = four({ 20: [12] });
-  let r = move(t, '20', '--after', '10');
+  let r = move(t, '20', '--before', '11');
   same('a move ahead of the own blocker is refused', r.json, { status: 'blocked', conflicts: [{ ticket: 20, blocker: 12, title: 'T12' }] });
   ok('refused: exit 0, nothing written', r.code === 0 && t.writes.length === 0);
   for (const argv of [['--before', '10'], ['--first']]) {
@@ -292,8 +292,20 @@ for (const [mover, flag, target, order, need] of TABLE) {
   ok('nor moving it down', move(t, '12', '--after', '11').json.status === 'already');
   t = four({ 20: [99] });
   ok('a closed or foreign blocker does not count', move(t, '20', '--first').json.status === 'moved');
+  // already there: nothing would move, so there is nothing to refuse
+  t = four({ 11: [10] }, [10, 11, 12]);
+  same('a blocker already ahead of the target is already there', move(t, '10', '--before', '12').json, { status: 'already' });
+  ok('nothing written, no dependency read', t.writes.length === 0 && !t.calls.some((a) => a.some((x) => /dependencies/.test(x))));
+  t = four({ 20: [12] });
+  same('a blocked ticket already after the target is already there', move(t, '20', '--after', '10').json, { status: 'already' });
   t = four({ 20: [12] }, [20, 10, 11, 12]);
-  ok('the blocker check comes before the already check', move(t, '20', '--first').json.status === 'blocked');
+  ok('an inverted place that already holds is already too', move(t, '20', '--first').json.status === 'already');
+  t = four({ 20: [12] }, [20, 10, 11, 12]);
+  r = move(t, '20', '--after', '10');
+  ok('--after refuses while the relation does not hold yet', r.json.status === 'blocked' && r.json.conflicts[0].blocker === 12 && t.writes.length === 0);
+  t = four({ 11: [10] });
+  r = move(t, '11', '--before', '10');
+  ok('--before the own blocker is still refused', r.json.status === 'blocked' && r.json.conflicts[0].blocker === 10 && t.writes.length === 0);
 
   t = four({ 20: [12] });
   r = move(t, '20', '--at', '10');
@@ -327,7 +339,7 @@ for (const [mover, flag, target, order, need] of TABLE) {
   bad(['10', '--before', '99'], /#99/);
   bad(['10', '--before', '10'], /#10/);
   bad(['10,11', '--at', '11'], /#11/);
-  bad(['10', '--first'], /failed/, { fail: (a) => a.some((x) => /dependencies/.test(x)) });
+  bad(['12', '--first'], /failed/, { fail: (a) => a.some((x) => /dependencies/.test(x)) });
   bad(['12', '--first'], /failed/, { fail: (a) => a.includes('.id') });
 
   let t = sixMap({ ignorePatch: true });
