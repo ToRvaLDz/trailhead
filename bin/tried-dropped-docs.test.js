@@ -64,4 +64,41 @@ for (const [engine, heading] of [['build', '## `build`'], ['bug', '## `bug`']]) 
   ]);
 }
 
+// --- pause and resume --------------------------------------------------------------------
+const skills = path.join(plugin, 'skills');
+const teamwork = sectionOf(read(skills, '_shared', 'teamwork.md'), '## Pausing & resuming');
+const from = teamwork.indexOf('- **Tried and dropped.**');
+const to = teamwork.indexOf('- **Checkpoint base.**');
+ok('teamwork: the rule sits between Resume and Checkpoint base',
+  from > teamwork.indexOf('- **Resume**') && to > from);
+const rule = teamwork.slice(from, to);
+const record = rule.slice(rule.indexOf('**Record (pause)**'), rule.indexOf('**Read (resume)**'));
+const readBack = rule.slice(rule.indexOf('**Read (resume)**'));
+has('teamwork record', record, [
+  '`Tried and dropped:`', '`<approach>: <evidence>`', '`Tried and dropped: none`',
+  'tried during execution', '`Ruled out:`', 'the whole ticket', 'since the last `EXECUTE` comment',
+  'earlier `PAUSED`', 'one line linking its comment', 'never a copy of its findings',
+  '`last spawn: returned no report, its dropped approaches are not known`', 'never `none`',
+  'reconstructed after a crash writes `Tried and dropped: unknown`',
+]);
+has('teamwork read', readBack, [
+  'after the **Checkpoint base** comparison and before any edit', 'the `VERIFY` comments it links',
+  'latest `EXECUTE` comment', 'On `unknown`', '`PAUSED` comment before it', 'red `VERIFY` comments',
+  'Do not retry a listed approach unless', 'no longer holds', 'say it in one line',
+  'to the executor spawn', 'without the list resumes as today',
+]);
+has('teamwork pause', lineStarting(teamwork, '- **Pause**'), ['**Tried and dropped**']);
+has('teamwork resume', lineStarting(teamwork, '- **Resume**'), ['**Tried and dropped**']);
+
+const work = read(skills, 'trailhead-work', 'SKILL.md');
+const claim = work.split('\n').find((l) => l.includes('working it is resuming it')) || '';
+has('work claim', claim.slice(claim.indexOf('working it is resuming it')), ['**Tried and dropped**']);
+has('quick claim', lineStarting(work, '- **Same isolation setup as `work`.**'), ['**Tried and dropped**']);
+
+const auto = read(references, 'auto.md');
+has('auto reconstruction', lineStarting(auto, '2. **Resume an interrupted ticket first.**'),
+  ['`Tried and dropped: unknown`']);
+const budget = auto.split('\n').find((l) => l.includes('**failure budget**')) || '';
+has('auto budget', budget, ['**Tried and dropped** list', 'a link to each red `VERIFY` round']);
+
 console.log(`tried-dropped-docs.test.js: ${passed} checks passed`);
