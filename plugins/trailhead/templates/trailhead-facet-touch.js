@@ -10,6 +10,10 @@
 //   select  --repo <dir> --issue <codebase n> [--file <path>]... [--text-file <file>]
 //           [--gh-repo <owner/name>]       (read-only: the Plan step's by-file facet filter)
 //
+// The ticket's commits carry `Refs: #<n>` or, with --gh-repo, `Refs: <owner/name>#<n>`.
+// Both count in every checkout: in another repo (a submodule) a bare `#<n>` could be an
+// issue of that repo, but listing one commit too many is safer than missing the ticket's.
+//
 // Prints one JSON line. Exit 0 on success, 2 on a usage error, a fatal error or a
 // refusal ({"error":...} / {"status":"error"|"refused",...}), 1 when the guarded write
 // of `restamp` failed after the refusal checks passed. Self-contained: it ships with
@@ -54,11 +58,25 @@ function resolveCommit(repo, rev) {
   }
 }
 
-// The ticket's commits: exactly the Ticket diff command (anchored Refs trailer line).
-function commitsOf(repo, ticket) {
+// The trailer lines that name the ticket.
+function trailersOf({ ticket, ghRepo }) {
+  const bare = `Refs: #${ticket}`;
+  return ghRepo ? [bare, `Refs: ${ghRepo}#${ticket}`] : [bare];
+}
+
+// Literal text inside a basic regexp (there `+ ? ( ) { } |` are plain characters).
+const literal = (text) => text.replace(/[\\.*[\]^$]/g, '\\$&');
+
+// The ticket's commits: exactly the Ticket diff command (anchored Refs trailer line, one
+// --grep per form: git ORs them). Throws when there are none.
+function commitsOf(o, purpose) {
+  const { repo } = o;
+  const trailers = trailersOf(o);
   // --no-show-signature (here and in touchedOf): log.showSignature=true would print signature checks on stdout, parsed as data.
-  const out = git(repo, ['log', '--no-show-signature', '--reverse', '--basic-regexp', `--grep=^Refs: #${ticket}$`, '--format=%H', 'HEAD']);
-  return out.split('\n').filter(Boolean);
+  const out = git(repo, ['log', '--no-show-signature', '--reverse', '--basic-regexp', ...trailers.map((t) => `--grep=^${literal(t)}$`), '--format=%H', 'HEAD']);
+  const commits = out.split('\n').filter(Boolean);
+  if (!commits.length) throw new Fail(`no commit carries ${trailers.map((t) => `"${t}"`).join(' or ')}: nothing to ${purpose} against`);
+  return commits;
 }
 
 // Union of the files each commit changed (a merge against its remerge): a rename lists
@@ -179,8 +197,7 @@ function readLines(file) {
 function context(o) {
   const floor = resolveCommit(o.repo, o.floor);
   if (!floor) throw new Fail(`--floor ${o.floor} is not a known commit sha`);
-  const commits = commitsOf(o.repo, o.ticket);
-  if (!commits.length) throw new Fail(`no commit carries "Refs: #${o.ticket}": nothing to check against`);
+  const commits = commitsOf(o, 'check');
   return { repo: o.repo, floor, commits, touched: touchedOf(o.repo, commits) };
 }
 
@@ -246,8 +263,7 @@ function restampCompute(o, ctx, reason, state) {
 function restamp(o, io) {
   const reason = parseReason(o.reason);
   if (!SHA_RE.test(String(o.stamp)) || !resolveCommit(o.repo, o.stamp)) throw new Fail(`--stamp ${o.stamp} is not a known commit sha`, 'refused');
-  const commits = commitsOf(o.repo, o.ticket);
-  if (!commits.length) throw new Fail(`no commit carries "Refs: #${o.ticket}": nothing to restamp against`);
+  const commits = commitsOf(o, 'restamp');
   const ctx = { touched: touchedOf(o.repo, commits) };
   const state = { refusal: null };
   const g = guardedWrite(o.issue, restampCompute(o, ctx, reason, state), {
@@ -318,6 +334,7 @@ function parseArgs(argv) {
     else o[key] = rest[++i];
   }
   for (const k of REQUIRED[command]) if (o[k] === undefined) throw new Fail(`usage: ${command} needs --${k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}`);
+  if (o.ghRepo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(o.ghRepo)) throw new Fail(`usage: --gh-repo must be owner/name, got: ${o.ghRepo}`);
   for (const k of ['ticket', 'issue']) {
     if (o[k] === undefined) continue;
     if (!/^\d+$/.test(o[k])) throw new Fail(`usage: --${k} must be a number, got: ${o[k]}`);

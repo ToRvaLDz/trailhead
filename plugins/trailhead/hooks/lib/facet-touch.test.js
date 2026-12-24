@@ -48,7 +48,8 @@ function commit(dir, files, subject, refs) {
   git(dir, ['add', '-A']);
   clock += 60;
   const date = new Date(Date.UTC(2021, 0, 1) + clock * 1000).toISOString();
-  const msg = refs ? `${subject}\n\nRefs: #${refs}` : subject;
+  // a number is this repo's own ticket, a string a fully qualified reference
+  const msg = refs ? `${subject}\n\nRefs: ${typeof refs === 'number' ? '#' : ''}${refs}` : subject;
   execFileSync('git', ['-C', dir, ...GIT_FLAGS, ...signFlags(), 'commit', '-q', '--allow-empty', '-m', msg], {
     env: { ...GIT_ENV, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -128,6 +129,39 @@ function save(text) { const f = path.join(scratch, `f${fileSeq++}.txt`); fs.writ
 const names = (list) => list.map((x) => x.name).sort();
 
 const S = mkrepo();
+
+// --- check / restamp: fully qualified trailers (the code is in another repo) ----------
+{
+  const mk = (remotes) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-facet-touch-test-'));
+    tmpDirs.push(dir);
+    git(dir, ['init', '-q', '-b', 'main']);
+    for (const [name, url] of remotes) git(dir, ['remote', 'add', name, url]);
+    const s = { dir };
+    s.c0 = commit(dir, { 'src/a.js': 'a0\n' }, 'base');
+    s.full = commit(dir, { 'src/a.js': 'a1\n' }, 'qualified', 'o/r.x#395');
+    s.bare = commit(dir, { 'src/b.js': 'b1\n' }, 'bare', 395);
+    commit(dir, { 'src/c.js': 'c1\n' }, 'the dot is literal', 'o/rAx#395');
+    commit(dir, { 'src/c.js': 'c2\n' }, 'another owner', 'xo/r.x#395');
+    commit(dir, { 'src/c.js': 'c3\n' }, 'longer number', 'o/r.x#3950');
+    s.tip = commit(dir, { 'NOTES.md': 'notes\n' }, 'floor commit');
+    return s;
+  };
+  const args = (s, ticket, ghRepo) => ['check', '--repo', s.dir, '--ticket', ticket, '--issue', '5', '--floor', s.tip, ...(ghRepo ? ['--gh-repo', ghRepo] : [])];
+  const commitsFor = (s, ghRepo) => run(args(s, '395', ghRepo), makeTracker(bodyOf(facet('Alpha', s.c0, ['src/a.js'])))).json.commits;
+
+  const sub = mk([['origin', 'git@github.com:o/module.git']]);
+  eq('another repo: the qualified and the bare trailer both count', commitsFor(sub, 'o/r.x'), [sub.full, sub.bare]);
+  eq('without --gh-repo only the bare trailer counts', commitsFor(sub), [sub.bare]);
+
+  const t = makeTracker(bodyOf(facet('Alpha', sub.c0, ['src/a.js'])));
+  const none = run(args(sub, '7', 'o/r.x'), t);
+  ok('an empty set names both forms searched', none.code === 2 && none.json.error.includes('"Refs: #7" or "Refs: o/r.x#7"'));
+  const bad = run(args(sub, '395', 'o/r\n.*'), t);
+  ok('a malformed --gh-repo is a usage error', bad.code === 2 && /--gh-repo must be owner\/name/.test(bad.json.error));
+  const r = run(['restamp', '--repo', sub.dir, '--ticket', '395', '--issue', '5', '--gh-repo', 'o/r.x', '--facet', 'Alpha', '--stamp', sub.tip.slice(0, 12), '--reason', 'src/a.js: same shape'], t);
+  eq('restamp accepts the qualified trailer too', [r.code, r.json.status], [0, 'restamped']);
+}
 
 // --- check: touched set, flagged vs uncheckable --------------------------------------
 {
