@@ -69,7 +69,12 @@ function detect() {
     const key = Object.keys(ip.plugins).find((k) => /^trailhead@/.test(k) || k === 'trailhead');
     if (key) {
       const inst = (ip.plugins[key] || [])[0] || {};
-      return { channel: 'plugin', version: clean(inst.version), where: inst.installPath || '' };
+      const where = inst.installPath || '';
+      // Vale la versione dei file installati: il registro resta indietro quando la copia
+      // viene aggiornata sul posto. Senza un plugin.json valido si usa il registro.
+      const pj = where ? readJSON(path.join(where, '.claude-plugin', 'plugin.json')) : null;
+      const onDisk = clean(pj && pj.version);
+      return { channel: 'plugin', version: SEMVER.test(onDisk) ? onDisk : clean(inst.version), where };
     }
   }
   // 2) dev-symlink: skills/trailhead è un symlink al checkout

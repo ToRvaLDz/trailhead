@@ -129,5 +129,23 @@ fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'),
 ok('installed version still behind latest: notice shows the new installed', run('startup', {}).includes('trailhead 0.16.0 is available (you have 0.15.0)'));
 ok('installed version still behind latest: cache keeps the update', readCache().updateAvailable === true && readCache().installed === '0.15.0');
 
+// --- the installed files win over the record, which stays behind when they are updated in place ---
+const install = path.join(tmp, 'install', '0.14.0');
+const manifest = path.join(install, '.claude-plugin', 'plugin.json');
+fs.mkdirSync(path.dirname(manifest), { recursive: true });
+const seedInstall = (text) => {
+  seed(true);
+  fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'),
+    JSON.stringify({ plugins: { 'trailhead@trailhead': [{ version: '0.14.0', installPath: install }] } }));
+  fs.writeFileSync(manifest, text);
+};
+seedInstall(JSON.stringify({ version: '0.15.0' }));
+ok('installed plugin.json at latest, record behind: no notice', !run('startup', {}).includes(UPD));
+ok('installed plugin.json at latest: cache follows it', readCache().installed === '0.15.0' && readCache().updateAvailable === false);
+for (const [name, text] of [['malformed', '{ not json'], ['without a valid version', '{"version":"next"}']]) {
+  seedInstall(text);
+  ok(`plugin.json ${name}: the record is used`, run('startup', {}).includes('you have 0.14.0'));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`trailhead-check-update: ${passed} passed`);
