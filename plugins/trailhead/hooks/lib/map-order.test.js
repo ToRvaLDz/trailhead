@@ -191,15 +191,15 @@ const six = () => [tk(10), tk(11), tk(12), tk(20), tk(21), tk(22)];
 const sixMap = (init = {}) => makeTracker({ issues: six(), edges: [10, 11, 12], ...init });
 
 // mover with / without an edge x target with / without an edge x before / after.
-// An edged ticket is always ahead of an edge-less one, so two cells already hold.
+// The mover always lands next to the target, also when it is already on that side of it.
 const TABLE = [
   // mover, flag, target, resulting order, edges needed
   [12, '--before', 11, [10, 12, 11, 20, 21, 22], 0],
   [10, '--after', 11, [11, 10, 12, 20, 21, 22], 0],
-  [10, '--before', 21, null, 0],
+  [10, '--before', 21, [11, 12, 20, 10, 21, 22], 1],
   [10, '--after', 21, [11, 12, 20, 21, 10, 22], 2],
   [21, '--before', 11, [10, 21, 11, 12, 20, 22], 1],
-  [21, '--after', 11, null, 0],
+  [21, '--after', 11, [10, 11, 21, 12, 20, 22], 1],
   [22, '--before', 21, [10, 11, 12, 20, 22, 21], 2],
   [20, '--after', 21, [10, 11, 12, 21, 20, 22], 2],
 ];
@@ -208,10 +208,6 @@ for (const [mover, flag, target, order, need] of TABLE) {
     const name = `move ${mover} ${flag} ${target}${atCap ? ' at the cap' : ''}`;
     const t = sixMap({ filler: atCap ? 97 : 0 });
     const r = move(t, String(mover), flag, String(target));
-    if (order === null) {
-      ok(`${name}: already, nothing written`, r.code === 0 && r.json.status === 'already' && t.writes.length === 0);
-      continue;
-    }
     if (atCap && need > 0) {
       same(`${name}: no slot`, r.json, { status: 'no-slot', need, free: 0 });
       ok(`${name}: exit 0, nothing written`, r.code === 0 && t.writes.length === 0);
@@ -260,10 +256,22 @@ for (const [mover, flag, target, order, need] of TABLE) {
 
 // --- move: already ------------------------------------------------------------
 {
-  for (const argv of [['10', '--before', '12'], ['12', '--after', '10'], ['10', '--first'], ['10,11', '--first'], ['10,11', '--before', '20'], ['21', '--after', '12']]) {
+  for (const argv of [['10', '--before', '11'], ['11', '--after', '10'], ['10', '--first'], ['10,11', '--first'], ['10,11', '--before', '12'], ['11,12', '--after', '10'], ['20', '--after', '12'], ['22', '--after', '21']]) {
     const t = sixMap();
     const r = move(t, ...argv);
     ok(`already: ${argv.join(' ')}`, r.code === 0 && r.json.status === 'already' && t.writes.length === 0);
+  }
+  // on the right side of the target but not next to it, or not consecutive: a real move
+  for (const [argv, order] of [
+    [['22', '--after', '10'], [10, 22, 11, 12, 20, 21]],
+    [['10', '--before', '12'], [11, 10, 12, 20, 21, 22]],
+    [['11,20', '--after', '10'], [10, 11, 20, 12, 21, 22]],
+    [['10,12', '--before', '20'], [11, 10, 12, 20, 21, 22]],
+    [['12,11', '--after', '10'], [10, 12, 11, 20, 21, 22]],
+  ]) {
+    const t = sixMap();
+    const r = move(t, ...argv);
+    same(`right side, wrong place: ${argv.join(' ')}`, [r.code, r.json.status, openOrder(t)], [0, 'moved', order]);
   }
   const t = sixMap();
   ok('the wrong relative order is not already', move(t, '11,10', '--first').json.status === 'moved');
@@ -295,12 +303,18 @@ for (const [mover, flag, target, order, need] of TABLE) {
   ok('a closed or foreign blocker does not count', move(t, '20', '--first').json.status === 'moved');
   // already there: nothing would move, so there is nothing to refuse
   t = four({ 11: [10] }, [10, 11, 12]);
-  same('a blocker already ahead of the target is already there', move(t, '10', '--before', '12').json, { status: 'already' });
+  same('a blocker already next to the target is already there', move(t, '10', '--before', '11').json, { status: 'already' });
   ok('nothing written, no dependency read', t.writes.length === 0 && !t.calls.some((a) => a.some((x) => /dependencies/.test(x))));
+  t = four({ 11: [10] }, [10, 11, 12]);
+  same('a far blocker may not be moved back past the ticket it blocks', move(t, '10', '--before', '12').json, { status: 'blocked', conflicts: [{ ticket: 11, blocker: 10, title: 'T10' }] });
+  ok('and nothing is written', t.writes.length === 0);
   t = four({ 20: [12] });
-  same('a blocked ticket already after the target is already there', move(t, '20', '--after', '10').json, { status: 'already' });
+  same('a blocked ticket may not be moved up next to a target ahead of its blocker', move(t, '20', '--after', '10').json, { status: 'blocked', conflicts: [{ ticket: 20, blocker: 12, title: 'T12' }] });
+  ok('nor here', t.writes.length === 0);
   t = four({ 20: [12] }, [20, 10, 11, 12]);
   ok('an inverted place that already holds is already too', move(t, '20', '--first').json.status === 'already');
+  t = four({ 20: [12] }, [20, 10, 11, 12]);
+  same('also next to a target', move(t, '20', '--before', '10').json, { status: 'already' });
   t = four({ 20: [12] }, [20, 10, 11, 12]);
   r = move(t, '20', '--after', '10');
   ok('--after refuses while the relation does not hold yet', r.json.status === 'blocked' && r.json.conflicts[0].blocker === 12 && t.writes.length === 0);

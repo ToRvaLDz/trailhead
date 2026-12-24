@@ -11,11 +11,11 @@ Every ticket entering a map is created and wired first, so it is last. Then run 
 
 ## Moving on request
 
-`move --map <n> --tickets <csv> (--before <m> | --after <m> | --first)`, for a request such as `put #450 before #412` (`--tickets 450 --before 412`) or `put #450 first` (before the first open ticket). The map is the one the tickets carry as `trailhead:map-<n>`. The request is its own confirmation: run it, then show the new order right away. On Codex every skill is explicit-only, so a bare phrase is not caught in a fresh session: the user types `$trailhead put #450 before #412`.
+`move --map <n> --tickets <csv> (--before <m> | --after <m> | --first)`, for a request such as `put #450 before #412` (`--tickets 450 --before 412`) or `put #450 first` (before the first open ticket). The map is the one the tickets carry as `trailhead:map-<n>`. The tickets land right next to `<m>`, together and in the order given, also when they were already on that side of it: `--before` can move a ticket back and `--after` can move it up. The request is its own confirmation: run it, then show the new order right away. On Codex every skill is explicit-only, so a bare phrase is not caught in a fresh session: the user types `$trailhead put #450 before #412`.
 
 - `moved`: show the order it returned.
 - `blocked`: name the blocker it lists and ask whether it still holds. Nothing was written.
-- `already`: say the ticket is already there, and offer a `Blocked by` if the other one must really wait for it.
+- `already`: the tickets are already in exactly that place and nothing was written. Say so, and offer a `Blocked by` if the other one must really wait for it.
 - `no-slot`: the map is at the sub-issue cap; offer `/trailhead:prune`, then retry.
 - an error: report its reason, with what it lists as already attached or moved.
 

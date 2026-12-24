@@ -53,7 +53,7 @@ put #450 before #412
 The order holds preferences, not dependencies:
 
 - A move that would put a ticket ahead of its own open blocker (or a blocker behind the ticket it blocks) is not done: trailhead names the blocker and asks whether it still holds.
-- When the ticket is already there, nothing moves, and trailhead offers a `Blocked by` if the other one really has to wait.
+- The ticket lands right next to the other one, even when it was already before or after it. When it is already in that exact place, nothing moves, and trailhead offers a `Blocked by` if the other one really has to wait.
 - A map holds at most 100 sub-issues. When a move needs a free slot and there is none, trailhead offers `/trailhead:prune`.
 
 The order also guides the recommendation: a ticket that has a higher-numbered ready ticket ahead of it in the order is not recommended until that one is taken. So an older ticket added to a map later counts as behind the others. When that changes the recommendation, trailhead says so and offers to move the ticket up. Whiteboard tickets have no working order.

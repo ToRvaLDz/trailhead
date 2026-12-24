@@ -20,8 +20,9 @@
 //
 // `move` places the tickets consecutively in the order given (`--at` takes the highest
 // place held by the listed tickets, for a split or a merge). The resulting order is
-// checked before any write: whether the relation already holds (not for `--at`), then
-// the open blockers inside the map, then the free slots. Only the edge-less tickets at or
+// checked before any write: whether it is the current one, so that nothing would move
+// (`already`, not for `--at`: a ticket on the right side of the target but not next to it
+// is moved), then the open blockers inside the map, then the free slots. Only the edge-less tickets at or
 // before the last moved one get an edge; an id of a ticket with no edge is never sent.
 //
 // Prints exactly one JSON line on stdout:
@@ -241,16 +242,10 @@ function inversions({ current, order, tickets, mode, blockedBy, blocking }) {
   return { refused: pairs.filter(listed), ahead: pairs.filter((c) => !listed(c)) };
 }
 
-function holds(current, tickets, mode, targets) {
-  const at = tickets.map((n) => current.indexOf(n));
-  if (!at.every((x, i) => i === 0 || x > at[i - 1])) return false;
-  if (mode === 'before') return at.every((x) => x < current.indexOf(targets[0]));
-  if (mode === 'after') return at.every((x) => x > current.indexOf(targets[0]));
-  return current.every((n, i) => tickets.includes(n) || i > at[at.length - 1]);
-}
-
-// Whether the move would change nothing. `--at` always writes.
-const alreadyThere = (current, tickets, mode, targets) => mode !== 'at' && holds(current, tickets, mode, targets);
+// Whether the move would change nothing: the order it would give is the current one.
+// `--at` always writes.
+const alreadyThere = (current, tickets, mode, targets) => mode !== 'at'
+  && simulate(current, tickets, mode, targets).every((n, i) => n === current[i]);
 
 // Where the first moved ticket is anchored: the neighbour that has an edge, the one
 // before it for `--after`, the one behind it otherwise.
