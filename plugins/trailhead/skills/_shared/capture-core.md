@@ -68,7 +68,7 @@ Order for a map ticket: the create call (with the `Parent:` line in the body), t
 <!-- core: substrate-commands.md | **Blocker (three moves):** | 69e6ce27 -->
 <!-- core: substrate-commands.md | On a host without a hook bus (Codex) read the labels back | 76415f98 -->
 <!-- core: substrate.md | | Ticket | a child issue | a7e39e16 -->
-<!-- core: map-order.md | Every ticket entering a map is created and wired first | 20b9993f -->
+<!-- core: map-order.md | Every ticket entering a map is created and wired first | 2125b045 -->
 
 ## Ticket body
 

@@ -4,7 +4,7 @@
 
 🇬🇧 **English** · 🇮🇹 [Italiano](README.it.md)
 
-[![website](https://img.shields.io/badge/website-trailhead.marcomigozzi.it-3C7A5A?style=flat-square)](https://trailhead.marcomigozzi.it) [![npm](https://img.shields.io/npm/v/@marcomigozzi/trailhead?style=flat-square&label=npm&color=CB3837)](https://www.npmjs.com/package/@marcomigozzi/trailhead) [![license](https://img.shields.io/github/license/ToRvaLDz/trailhead?style=flat-square&color=3C7A5A)](LICENSE) ![hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%C2%B7%20Codex-1E2A54?style=flat-square) ![commands](https://img.shields.io/badge/commands-25%20verbs-0e8a16?style=flat-square) ![guardrails](https://img.shields.io/badge/guardrails-12%20hooks-e8710a?style=flat-square)
+[![website](https://img.shields.io/badge/website-trailhead.marcomigozzi.it-3C7A5A?style=flat-square)](https://trailhead.marcomigozzi.it) [![npm](https://img.shields.io/npm/v/@marcomigozzi/trailhead?style=flat-square&label=npm&color=CB3837)](https://www.npmjs.com/package/@marcomigozzi/trailhead) [![license](https://img.shields.io/github/license/ToRvaLDz/trailhead?style=flat-square&color=3C7A5A)](LICENSE) ![hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%C2%B7%20Codex-1E2A54?style=flat-square) ![commands](https://img.shields.io/badge/commands-26%20verbs-0e8a16?style=flat-square) ![guardrails](https://img.shields.io/badge/guardrails-12%20hooks-e8710a?style=flat-square)
 
 ### Your coding agent is brilliant at one ticket.<br>trailhead gives it the whole project.
 
@@ -97,7 +97,7 @@ On Codex the entry point is `$trailhead`. Every option is in [Getting started](h
 
 - 🧠 [**Core concepts**](https://trailhead.marcomigozzi.it/docs/concepts): maps, frontier, fog, anchors
 - 🔄 [**Workflow**](https://trailhead.marcomigozzi.it/docs/workflow): the lifecycle and a worked example
-- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): all 25 verbs
+- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): all 26 verbs
 - 👥 [**Working as a team**](https://trailhead.marcomigozzi.it/docs/teamwork): claiming, isolation, CI capture
 - 🎨 [**Design mockups**](https://trailhead.marcomigozzi.it/docs/design): see it before it's built
 - ⚙️ [**Configuration**](https://trailhead.marcomigozzi.it/docs/configuration): models, TDD, isolation

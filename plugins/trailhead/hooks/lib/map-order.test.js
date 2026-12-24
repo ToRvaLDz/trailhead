@@ -343,6 +343,56 @@ for (const [mover, flag, target, order, need] of TABLE) {
   ok('both dependency lists are read, paginated', reads.length === 2 && reads.every((a) => a.includes('--paginate')));
 }
 
+// --- move --all: the whole order at once ---------------------------------------
+{
+  const all = (t, tickets, ...rest) => move(t, tickets, '--all', ...rest);
+  let t = sixMap();
+  let r = all(t, '12,10,11,20,21,22');
+  same('--all applies the whole order', [r.code, r.json.status, openOrder(t)], [0, 'moved', [12, 10, 11, 20, 21, 22]]);
+  same('only the ticket out of place is written, no edge for the trailing ones', t.writes, [['move', 12, 'before', 10]]);
+
+  t = sixMap();
+  r = all(t, '10,21,11,22,12,20');
+  same('edge-less tickets are attached and placed', openOrder(t), [10, 21, 11, 22, 12, 20]);
+  same('but not the last one, already in its place', t.writes.filter((w) => w[0] === 'attach'), [['attach', 21], ['attach', 22]]);
+
+  t = sixMap();
+  r = all(t, '22,21,20,12,11,10');
+  same('a full reversal', [r.json.status, openOrder(t)], ['moved', [22, 21, 20, 12, 11, 10]]);
+  t = makeTracker({ issues: six() });
+  r = all(t, '22,10,11,12,20,21');
+  same('a map with no edges', [r.json.status, openOrder(t)], ['moved', [22, 10, 11, 12, 20, 21]]);
+
+  // closed sub-issues between the open ones do not get in the way
+  t = makeTracker({ issues: [tk(10), tk(11), tk(12)], edges: [7000, 10, 7001, 11, 7002, 12] });
+  all(t, '11,12,10');
+  same('closed sub-issues are left alone', [openOrder(t), t.edges.filter((n) => n >= 7000)], [[11, 12, 10], [7000, 7001, 7002]]);
+
+  t = sixMap();
+  r = all(t, '10,11,12,20,21,22');
+  ok('the current order is already', r.json.status === 'already' && t.writes.length === 0);
+  t = sixMap({ filler: 97 });
+  r = all(t, '10,21,11,12,20,22');
+  same('at the cap', [r.json, t.writes.length], [{ status: 'no-slot', need: 1, free: 0 }, 0]);
+  t = sixMap({ filler: 97 });
+  same('at the cap with no edge needed', all(t, '11,10,12,20,21,22').json.status, 'moved');
+
+  t = sixMap();
+  r = all(t, '12,10,11');
+  ok('a ticket left out is an error that names it', r.code === 1 && /#20, #21, #22/.test(r.json.reason) && t.writes.length === 0);
+  t = sixMap({ deps: { 10: [12] } });
+  r = all(t, '10,11,12,20,22,21');
+  same('a blocked ticket ahead of its blocker is refused, also when it already was', [r.json, t.writes.length],
+    [{ status: 'blocked', conflicts: [{ ticket: 10, blocker: 12, title: 'T12' }] }, 0]);
+
+  t = sixMap();
+  r = all(t, '12,10,11,20,21,22', '--check');
+  same('--check answers ok and writes nothing', [r.code, r.json, t.writes.length], [0, { status: 'ok', order: [12, 10, 11, 20, 21, 22] }, 0]);
+  t = sixMap({ deps: { 12: [11] } });
+  same('--check reports the blockers', all(t, '12,10,11,20,21,22', '--check').json.status, 'blocked');
+  same('one dependency list per ticket is enough', t.calls.filter((a) => a.some((x) => /dependencies/.test(x))).length, 6);
+}
+
 // --- move: errors -------------------------------------------------------------
 {
   const bad = (argv, re, init) => {
@@ -393,14 +443,14 @@ for (const [mover, flag, target, order, need] of TABLE) {
 {
   const rows = [{ number: 3, title: 'c', position: 1 }, { number: 5, title: 'e', position: null }];
   same('planMove: a plan names the attaches and the anchor', planMove({ rows, tickets: [5], mode: 'first', targets: [], free: 1 }),
-    { status: 'ok', order: [5, 3], attach: [5], anchor: { before: 3 }, aheadOfBlockers: [] });
+    { status: 'ok', order: [5, 3], attach: [5], steps: [{ n: 5, anchor: { before: 3 } }], aheadOfBlockers: [] });
   ok('planMove: a stray ticket is an error', planMove({ rows, tickets: [9], mode: 'first', targets: [], free: 1 }).status === 'error');
   same('planMove: no slot', planMove({ rows, tickets: [5], mode: 'first', targets: [], free: 0 }), { status: 'no-slot', need: 1, free: 0 });
 }
 
 // --- move: usage --------------------------------------------------------------
 for (const argv of [['--tickets', '1'], ['--first'], ['--tickets', '1,x', '--first'], ['--tickets', '1,1', '--first'], ['--tickets', '1', '--first', '--before', '2'],
-  ['--tickets', '1', '--before', 'x'], ['--tickets', '1', '--at', ''], ['--tickets', '1', '--after']]) {
+  ['--tickets', '1', '--before', 'x'], ['--tickets', '1', '--at', ''], ['--tickets', '1', '--after'], ['--tickets', '1', '--all', '--first'], ['--tickets', '1', '--first', '--check'], ['--all']]) {
   const t = makeTracker();
   const r = run(t, ['move', '--map', '1', ...argv]);
   ok(`usage error exit 2: move ${argv.join(' ')}`, r.code === 2 && t.calls.length === 0);

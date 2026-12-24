@@ -1,9 +1,9 @@
 ---
 title: "View commands"
-description: "map, dashboard, whiteboard, and panel: the renders that show where the work stands."
+description: "map, reorder, dashboard, whiteboard, and panel: the renders that show where the work stands."
 ---
 
-The view verbs present state. They change nothing on the tracker, with a few exceptions noted per verb: the dashboard's create-and-pin self-heal, a map close that only happens on your explicit yes, and a reorder of a map's tickets that you ask for in words. No isolation workspace is set up for them. Back to the [command index](/docs/commands).
+The view verbs present state. They change nothing on the tracker, with a few exceptions noted per verb: the dashboard's create-and-pin self-heal, a map close that only happens on your explicit yes, and a reorder of a map's tickets that you ask for. No isolation workspace is set up for them. Back to the [command index](/docs/commands).
 
 ### /trailhead:map
 
@@ -40,15 +40,46 @@ Show the low-res map: destination, decisions, frontier, fog.
 
 trailhead prints the destination, the frontier tickets you could take now, who holds what, the blocked ones, the settled decisions and the numbered fog.
 
-**Reorder the tickets**
+### /trailhead:reorder
 
-Each map has a working order, separate from the issue numbers: the order of its sub-issues on GitHub. A new ticket goes last. To change it, say it in the chat, with no command:
+Propose a complete working order for a map's tickets, and apply it when you say yes.
+
+**Syntax**
+
+```
+/trailhead:reorder [map]
+```
+
+**Arguments**
+
+- `map` (optional): a map number. Without it, trailhead takes the only open map; when several are open it lists them and asks which one.
+
+**What it does**
+
+1. Reads the map's open tickets, their current order and their open blockers.
+2. Works out a new order: a ticket after what it builds on, then what unblocks the most work. It keeps the current order where there is no reason to change it, and says so when no change is worth making.
+3. Shows the complete order, with a reason for each ticket that changes place, and asks. You can correct it before saying yes.
+4. Applies it and shows the result. An order that puts a ticket ahead of its own open blocker is never written.
+
+**What it writes**
+
+- Nothing without your yes. Then only the sub-issue position of the tickets out of place, plus the sub-issue link of a ticket that had none. The active map does not change, and `/trailhead:auto` never reorders.
+
+**Example**
+
+```
+/trailhead:reorder 12
+```
+
+**Move a few tickets by saying it**
+
+Each map has a working order, separate from the issue numbers: the order of its sub-issues on GitHub. A new map creates its tickets in the order they should be worked, and a ticket added later goes last unless trailhead proposes a better place. To move one, say it in the chat, with no command:
 
 ```
 put #450 before #412
 ```
 
-`after` works too, and `put #450 first` places it before the first open ticket. On Codex the skills only run when named, so type `$trailhead put #450 before #412`. The request is its own confirmation, and the new order is shown right after.
+`after` works too, and `put #450 first` places it before the first open ticket. You can move several together, in the order you name them: `put #450 and #451 before #412`. On Codex the skills only run when named, so type `$trailhead put #450 before #412`. The request is its own confirmation, and the new order is shown right after.
 
 The order holds preferences, not dependencies:
 

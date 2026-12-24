@@ -19,11 +19,11 @@ const siteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dist = path.join(siteRoot, 'dist');
 
 // #196: the verb guides, one page per engine cluster, each verb a section
-// with a stable explicit anchor. The union is the 25 verbs of the index.
+// with a stable explicit anchor. The union is the 26 verbs of the index.
 const commandClusters = {
   chart: ['new', 'adopt', 'ticket', 'inbox', 'grill'],
   work: ['work', 'quick', 'pause', 'resume', 'split', 'regroup', 'auto'],
-  view: ['map', 'dashboard', 'whiteboard', 'panel'],
+  view: ['map', 'reorder', 'dashboard', 'whiteboard', 'panel'],
   capture: ['todo', 'seed', 'idea', 'note', 'bug'],
   manage: ['config', 'update', 'prune', 'audit'],
 };
@@ -112,6 +112,7 @@ const commandsMustContain = [
   '/trailhead:regroup',
   '/trailhead:grill',
   '/trailhead:map',
+  '/trailhead:reorder',
   '/trailhead:dashboard',
   '/trailhead:todo',
   '/trailhead:seed',

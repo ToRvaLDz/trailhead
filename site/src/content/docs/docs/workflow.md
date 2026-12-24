@@ -50,7 +50,7 @@ Before anything is claimed, a run asks you, with no delegate option:
 
 ### Order
 
-Under everything the run works one map at a time by ascending map number, the whiteboard last. Inside a map it takes the first workable ticket in the map's [working order](/docs/commands/view#map), and on the whiteboard the lowest number. It never asks about the order and never moves a ticket: a place it would suggest is listed in the final report. Blocked tickets are never queued, and tickets marked needs-you are skipped. Interrupted (paused) tickets you own in the scope are resumed first.
+Under everything the run works one map at a time by ascending map number, the whiteboard last. Inside a map it takes the first workable ticket in the map's [working order](/docs/commands/view#reorder), and on the whiteboard the lowest number. It never asks about the order and never moves a ticket: a place it would suggest is listed in the final report. Blocked tickets are never queued, and tickets marked needs-you are skipped. Interrupted (paused) tickets you own in the scope are resumed first.
 
 ### Parallel slots
 

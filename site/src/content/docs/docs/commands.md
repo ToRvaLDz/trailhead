@@ -7,7 +7,7 @@ description: The full verb list, grouped by cluster, with a guide page per clust
 
 Every verb is also a namespaced command (`/trailhead:new`, `/trailhead:work`, `/trailhead:bug`, …) so typing `/trailhead` lists them all in the command picker. `/trailhead <verb>` and `/trailhead:<verb>` are equivalent.
 
-There are 25 verbs in five clusters. Each row below links to that verb's guide, which gives its syntax, arguments, what it does step by step, what it writes, and an example:
+There are 26 verbs in five clusters. Each row below links to that verb's guide, which gives its syntax, arguments, what it does step by step, what it writes, and an example:
 
 - [Chart](/docs/commands/chart): start a map or bring outside work into it.
 - [Work](/docs/commands/work): resolve tickets and manage their lifecycle.
@@ -54,6 +54,7 @@ Read-only renders of where the work stands. [Full guide](/docs/commands/view).
 | Command | What it does |
 |---|---|
 | [`/trailhead:map`](/docs/commands/view#map) | show the low-res map (destination, decisions, frontier, fog) |
+| [`/trailhead:reorder [map]`](/docs/commands/view#reorder) | propose a complete working order for a map's tickets and apply it on your yes |
 | [`/trailhead:dashboard`](/docs/commands/view#dashboard) | show the repo dashboard: the pinned index of every open map, the whiteboard, and live counts |
 | [`/trailhead:whiteboard`](/docs/commands/view#whiteboard) | show the whiteboard: the loose (map-less) tickets and their frontier |
 | [`/trailhead:panel`](/docs/commands/view#panel) | open or close the live map panel: the active map's open tickets by state, with a `work` button per frontier ticket (Claude Code with the trailhead mod only) |

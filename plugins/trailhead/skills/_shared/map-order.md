@@ -7,7 +7,7 @@ Read this when a ticket enters a map, or when a map's tickets are reordered, spl
 
 ## Placing a ticket that enters a map
 
-Every ticket entering a map is created and wired first, so it is last. Then run `show` and compare numbers, titles and types only (a doubtful title may open that one ticket). Ask one question, only when there is a reason to move it: the proposed place and the reason, with "leave it last" as the other choice. Several tickets entering together get one scan and at most one question. Charting a new map needs no scan. Never propose a place ahead of the ticket's own blocker; when the reason is a real dependency, propose a blocker instead. An autonomous run never asks and never moves: it records the suggestion for its run-end summary.
+Every ticket entering a map is created and wired first, so it is last. Then run `show` and compare numbers, titles and types only (a doubtful title may open that one ticket). Ask one question, only when there is a reason to move it: the proposed place and the reason, with "leave it last" as the other choice. Several tickets entering together get one scan and at most one question. Charting a new map needs no scan: its tickets are created in the order they should be worked (`charting.md`). Never propose a place ahead of the ticket's own blocker; when the reason is a real dependency, propose a blocker instead. An autonomous run never asks and never moves: it records the suggestion for its run-end summary.
 
 ## Moving on request
 
@@ -18,6 +18,18 @@ Every ticket entering a map is created and wired first, so it is last. Then run 
 - `already`: the tickets are already in exactly that place and nothing was written. Say so, and offer a `Blocked by` if the other one must really wait for it.
 - `no-slot`: the map is at the sub-issue cap; offer `/trailhead:prune`, then retry.
 - an error: report its reason, with what it lists as already attached or moved.
+
+## Reordering a whole map
+
+For `/trailhead:reorder [map]`, or a request such as `reorder the map` or `the order is wrong` with no place named (which map: **Reorder a map's tickets** in `../trailhead-view/SKILL.md`). The new order is the agent's judgement, so it is proposed first and written only on a yes.
+
+1. Read `show`, then the open blockers and the `## Question` of the tickets whose place is not clear from the title. Tickets in progress, paused or blocked are part of the order too.
+2. Work out the order: a ticket after everything it builds on, then what unblocks the most work, then what settles a doubt others depend on. Keep the current order wherever there is no reason to change it, and say so when no change is worth making. When the reason is a real dependency, propose a `Blocked by` too.
+3. Run `move --map <n> --tickets <every open ticket, in the new order> --all --check`. It writes nothing. On `blocked`, fix the proposal and check again; an error names the tickets left out.
+4. Show the new order with the number and title of each ticket, and one line of reason for each ticket that changes place. Ask one question: apply it, change something, or leave it as it is. A correction from the user goes through step 3 again.
+5. On a yes, run the same command without `--check` and show the order it returned. An error naming a ticket left out means one was added meanwhile: place it and ask again.
+
+An autonomous run never reorders a map.
 
 ## Split and regroup
 

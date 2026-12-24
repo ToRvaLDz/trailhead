@@ -4,7 +4,7 @@
 
 🇬🇧 [English](README.md) · 🇮🇹 **Italiano**
 
-[![website](https://img.shields.io/badge/website-trailhead.marcomigozzi.it-3C7A5A?style=flat-square)](https://trailhead.marcomigozzi.it) [![npm](https://img.shields.io/npm/v/@marcomigozzi/trailhead?style=flat-square&label=npm&color=CB3837)](https://www.npmjs.com/package/@marcomigozzi/trailhead) [![license](https://img.shields.io/github/license/ToRvaLDz/trailhead?style=flat-square&color=3C7A5A)](LICENSE) ![hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%C2%B7%20Codex-1E2A54?style=flat-square) ![commands](https://img.shields.io/badge/commands-25%20verbs-0e8a16?style=flat-square) ![guardrails](https://img.shields.io/badge/guardrails-12%20hooks-e8710a?style=flat-square)
+[![website](https://img.shields.io/badge/website-trailhead.marcomigozzi.it-3C7A5A?style=flat-square)](https://trailhead.marcomigozzi.it) [![npm](https://img.shields.io/npm/v/@marcomigozzi/trailhead?style=flat-square&label=npm&color=CB3837)](https://www.npmjs.com/package/@marcomigozzi/trailhead) [![license](https://img.shields.io/github/license/ToRvaLDz/trailhead?style=flat-square&color=3C7A5A)](LICENSE) ![hosts](https://img.shields.io/badge/hosts-Claude%20Code%20%C2%B7%20Codex-1E2A54?style=flat-square) ![commands](https://img.shields.io/badge/commands-26%20verbs-0e8a16?style=flat-square) ![guardrails](https://img.shields.io/badge/guardrails-12%20hooks-e8710a?style=flat-square)
 
 ### Il tuo coding agent è bravissimo su un ticket.<br>trailhead gli dà l'intero progetto.
 
@@ -99,7 +99,7 @@ La documentazione è in inglese.
 
 - 🧠 [**Core concepts**](https://trailhead.marcomigozzi.it/docs/concepts): mappe, frontier, fog, ancore
 - 🔄 [**Workflow**](https://trailhead.marcomigozzi.it/docs/workflow): il ciclo di vita e un esempio completo
-- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): tutti i 25 verbi
+- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): tutti i 26 verbi
 - 👥 [**Working as a team**](https://trailhead.marcomigozzi.it/docs/teamwork): prenotazione, isolamento, cattura dalla CI
 - 🎨 [**Design mockups**](https://trailhead.marcomigozzi.it/docs/design): vederlo prima di costruirlo
 - ⚙️ [**Configuration**](https://trailhead.marcomigozzi.it/docs/configuration): modelli, TDD, isolamento
