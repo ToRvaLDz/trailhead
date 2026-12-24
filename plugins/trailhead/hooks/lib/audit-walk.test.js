@@ -84,7 +84,7 @@ function commit(dir, files, subject, opts = {}) {
 function message(subject, opts) {
   const parts = [subject];
   if (opts.body) parts.push(opts.body);
-  if (opts.refs) parts.push('Refs: ' + opts.refs.map((n) => '#' + n).join(', '));
+  if (opts.refs) parts.push('Refs: ' + opts.refs.map((n) => (typeof n === 'number' ? '#' + n : n)).join(', '));
   return parts.join('\n\n');
 }
 
@@ -118,6 +118,41 @@ eq('parseRefs: empty value', parseRefs(''), []);
 eq('parseRefs: null value', parseRefs(null), []);
 eq('parseRefs: duplicates collapse', parseRefs('#5 #5'), [5]);
 eq('parseRefs: whitespace delimited with a Refs: prefix', parseRefs('Refs: #5 and #6'), [5, 6]);
+
+// fully qualified references (the commit lives in another repo than the tickets)
+eq('parseRefs: the tickets repo is accepted', parseRefs('o/r.x#12', 'o/r.x'), [12]);
+eq('parseRefs: mixed forms, duplicates collapse', parseRefs('#5, o/r.x#6 o/r.x#5', 'o/r.x'), [5, 6]);
+eq('parseRefs: the name is literal text', parseRefs('o/rAx#12', 'o/r.x'), []);
+eq('parseRefs: another repo is not a token', parseRefs('x/y#12, xo/r.x#13', 'o/r.x'), []);
+eq('parseRefs: a glued suffix is not a token', parseRefs('o/r.x#12x', 'o/r.x'), []);
+eq('parseRefs: without the tickets repo only the bare form counts', parseRefs('o/r.x#12, #7'), [7]);
+{
+  const dir = mkrepo();
+  commit(dir, { 'f.txt': lines('a', 9) }, 'feat: base');
+  const mine = commit(dir, { 'f.txt': lines('a', 9).replace('a3', 'T3') }, 'feat: ticket', { refs: ['o/r#17'] });
+  const other = commit(dir, { 'f.txt': lines('a', 9).replace('a3', 'U3') }, 'feat: evolves it', { refs: ['o/r#18'] });
+  commit(dir, { 'g.txt': 'x' }, 'feat: foreign', { refs: ['x/y#17'] });
+  const cli = (...argv) => {
+    let text = '';
+    const code = walk.main([argv[0], '--repo', dir, ...argv.slice(1)], { stdout: { write: (t) => { text += t; } } });
+    return { code, json: JSON.parse(text) };
+  };
+  const index = cli('index', '--gh-repo', 'o/r');
+  eq('index --gh-repo: qualified trailers of that repo only', index.json.byTicket, { 17: [mine], 18: [other] });
+  eq('index without --gh-repo: no qualified trailer', cli('index').json.byTicket, {});
+  const file = path.join(dir, '..', path.basename(dir) + '-index.json');
+  tmpDirs.push(file);
+  fs.writeFileSync(file, JSON.stringify(index.json));
+  for (const extra of [['--gh-repo', 'o/r'], ['--index', file], ['--index', file, '--gh-repo', 'o/r']]) {
+    eq(`fastpath ${extra.join(' ').replace(file, '<file>')}: the ticket has a baseline`, cli('fastpath', ...extra, '17').json.tickets[0].reason, 'touching-hunk');
+    eq(`attribute ${extra.join(' ').replace(file, '<file>')}: evolved by the qualified ticket`, cli('attribute', ...extra, '--ticket', '17', '--claim', 'f.txt:3-3').json.claims[0].evolvedBy, [18]);
+  }
+  fs.writeFileSync(file, JSON.stringify(cli('index').json));
+  const mismatch = cli('fastpath', '--index', file, '--gh-repo', 'o/r', '17');
+  eq('an index taken without that --gh-repo is rejected', [mismatch.code, /--gh-repo/.test(mismatch.json.error)], [2, true]);
+  const bad = cli('index', '--gh-repo', 'nope');
+  eq('a malformed --gh-repo is a usage error', [bad.code, /owner\/name/.test(bad.json.error)], [2, true]);
+}
 
 // --- parseHunks() --------------------------------------------------------------
 {

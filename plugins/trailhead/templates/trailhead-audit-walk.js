@@ -7,13 +7,14 @@
 // this script implements it. #193.
 //
 // CLI (JSON on stdout, exit 0; usage or fatal errors exit 2 with {"error":...}):
-//   index     --repo <dir>
-//   fastpath  --repo <dir> [--index <file>] <n> [<n>...]
-//   attribute --repo <dir> [--index <file>] --ticket <n> --claim <spec> [--claim <spec>...]
+//   index     --repo <dir> [--gh-repo <owner/name>]
+//   fastpath  --repo <dir> [--gh-repo <owner/name>] [--index <file>] <n> [<n>...]
+//   attribute --repo <dir> [--gh-repo <owner/name>] [--index <file>] --ticket <n> --claim <spec> [--claim <spec>...]
 //   facets    --repo <dir> --body-file <file>
 // A claim spec is a comma list of `<path>:<s>-<e>` (HEAD line range) or
 // `<path>:@<g>` (deletion gap after HEAD line g). `index` prints the trailer
 // index; save it and pass it back with --index so a whole audit scans once.
+// --gh-repo is the tickets' repo: with it `Refs: <owner/name>#<n>` counts like `#<n>`.
 // `facets` is read-only: for each `## ` facet of a trailhead:codebase issue body
 // it compares the `_as of <sha>_` stamp with HEAD over the files the facet cites
 // (auditing.md step 7b). #360.
@@ -28,14 +29,15 @@ const { gitEnv } = require('./trailhead-git-env.js');
 const { facetsOf } = require('./trailhead-issue-body.js');
 
 // Tokens `#<digits>` delimited by start/end, comma or whitespace, so `#19`
-// never matches inside `#192`. Input is the value of a parsed `Refs:` trailer.
-function parseRefs(value) {
+// never matches inside `#192`. With `ghRepo` (the tickets' repo, owner/name)
+// `<ghRepo>#<digits>` counts too; any other prefix is another repo's issue.
+// Input is the value of a parsed `Refs:` trailer.
+function parseRefs(value, ghRepo) {
   const found = [];
-  const re = /(?:^|[,\s])#(\d+)(?=$|[,\s])/g;
-  const text = String(value == null ? '' : value);
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    const n = Number(m[1]);
+  for (const token of String(value == null ? '' : value).split(/[,\s]+/)) {
+    const m = /^([^#]*)#(\d+)$/.exec(token);
+    if (!m || (m[1] !== '' && m[1] !== ghRepo)) continue;
+    const n = Number(m[2]);
     if (!found.includes(n)) found.push(n);
   }
   return found;
@@ -209,8 +211,8 @@ function chainBetween(ctx, from, to) {
 
 // --- trailer index -----------------------------------------------------------------
 // One `git log` pass over HEAD: every commit's parsed `Refs:` trailer (never
-// prose), indexed by ticket number. Shape: { head, shallow, byTicket, refsBySha }.
-function buildTrailerIndex(repo) {
+// prose), indexed by ticket number. Shape: { head, shallow, ghRepo, byTicket, refsBySha }.
+function buildTrailerIndex(repo, ghRepo = null) {
   const head = git(repo, ['rev-parse', 'HEAD']).trim();
   const shallow = git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true';
   // --no-show-signature: with log.showSignature=true git prints the signature check on stdout; never parse it as data.
@@ -221,12 +223,12 @@ function buildTrailerIndex(repo) {
     const text = record.replace(/^\n+/, '');
     if (!text) continue;
     const [sha, value] = text.split('\0');
-    const refs = parseRefs(value);
+    const refs = parseRefs(value, ghRepo);
     if (!refs.length) continue;
     refsBySha[sha] = refs;
     for (const n of refs) (byTicket[n] = byTicket[n] || []).push(sha);
   }
-  return { head, shallow, byTicket, refsBySha };
+  return { head, shallow, ghRepo, byTicket, refsBySha };
 }
 
 // Full object ids (sha-1 or sha-256), the only form allowed into git's argv.
@@ -721,7 +723,7 @@ function parseArgs(argv) {
   if (!['index', 'fastpath', 'attribute', 'facets'].includes(command)) {
     throw new UsageError('usage: trailhead-audit-walk.js <index|fastpath|attribute|facets> --repo <dir> ...');
   }
-  const opts = { command, repo: null, bodyFile: null, index: null, ticket: null, claims: [], tickets: [] };
+  const opts = { command, repo: null, bodyFile: null, ghRepo: null, index: null, ticket: null, claims: [], tickets: [] };
   const value = (flag, i) => {
     if (i >= rest.length) throw new UsageError(`usage: ${flag} requires a value`);
     return rest[i];
@@ -733,6 +735,7 @@ function parseArgs(argv) {
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === '--repo') opts.repo = value(arg, ++i);
+    else if (arg === '--gh-repo' && command !== 'facets') opts.ghRepo = value(arg, ++i);
     else if (arg === '--index') opts.index = value(arg, ++i);
     else if (arg === '--body-file' && command === 'facets') opts.bodyFile = value(arg, ++i);
     else if (arg === '--ticket' && command === 'attribute') opts.ticket = number(value(arg, ++i), '--ticket');
@@ -740,6 +743,7 @@ function parseArgs(argv) {
     else if (command === 'fastpath' && !arg.startsWith('--')) opts.tickets.push(number(arg, 'ticket'));
     else throw new UsageError(`usage: unknown argument: ${arg}`);
   }
+  if (opts.ghRepo !== null && !/^[^/\s#]+\/[^/\s#]+$/.test(opts.ghRepo)) throw new UsageError(`usage: --gh-repo must be owner/name, got: ${opts.ghRepo}`);
   if (command === 'fastpath' && !opts.tickets.length) throw new UsageError('usage: fastpath needs at least one ticket number');
   if (command === 'facets' && !opts.bodyFile) throw new UsageError('usage: facets needs --body-file <file>');
   if (command === 'attribute' && opts.ticket === null) throw new UsageError('usage: attribute needs --ticket <n>');
@@ -756,9 +760,10 @@ function readIndexFile(file) {
 }
 
 function run(opts, repo) {
-  if (opts.command === 'index') return buildTrailerIndex(repo);
+  if (opts.command === 'index') return buildTrailerIndex(repo, opts.ghRepo);
   if (opts.command === 'facets') return facetsReport(repo, path.resolve(opts.bodyFile));
-  const index = opts.index ? readIndexFile(opts.index) : buildTrailerIndex(repo);
+  const index = opts.index ? readIndexFile(opts.index) : buildTrailerIndex(repo, opts.ghRepo);
+  if (opts.ghRepo !== null && index && index.ghRepo !== opts.ghRepo) throw new Error(`the index was not taken with --gh-repo ${opts.ghRepo}: run index again`);
   if (opts.command === 'attribute') return attribute(repo, opts.ticket, opts.claims, index);
   return { shallow: index.shallow === true, tickets: opts.tickets.map((n) => fastPath(repo, n, index)) };
 }
