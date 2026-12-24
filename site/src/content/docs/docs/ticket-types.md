@@ -16,6 +16,10 @@ Each ticket carries a type label; each type has its own way of being resolved. E
 
 For a `build` or a `bug`, the code review also checks the tests that existed before the ticket. If the ticket loosened, skipped or deleted one and neither the ticket nor the plan says why, the review reports it, and it blocks the ticket when that behaviour was not meant to change.
 
+It also reports files the ticket changed that its plan never named, unless the plan needed the change, and type or lint checks that were silenced instead of fixed (a new `@ts-ignore`, an `eslint-disable`, a rule turned off), unless the ticket, the plan or a concrete limit of a tool explains it.
+
+When an existing test goes red because it is out of date, the agent does not bend the code to it: if a recorded decision or an earlier deliberate change contradicts the test, it stops and you decide whether to update the test or fix the code.
+
 It also compares the files the ticket changed with the ones its plan named. A file the plan never mentioned is reported, unless the plan needed that change or a project convention explains it, and it blocks the ticket when it changes behaviour nobody asked to change.
 
 ## Two rules of thumb
