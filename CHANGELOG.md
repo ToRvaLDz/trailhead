@@ -2,6 +2,25 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## 0.27.0 (2026-12-24)
+
+### Why
+A map's tickets now follow a more accurate order of execution, and you can change it just by saying so. Picking up a paused ticket is safer too: trailhead checks what changed in the meantime and does not repeat what already failed.
+
+### Added
+- **Tickets in a more accurate working order (#450).** Each map now keeps an order of execution, separate from the issue numbers. A new map creates its tickets in the order they should be worked. When a ticket joins a map later, trailhead compares it with the open ones and, if it should be done before some of them, proposes its place with the reason; otherwise it goes last. The map, the panel, the recommended ticket and `/trailhead:auto` all follow the order.
+- **`/trailhead:reorder [map]`.** If the order is not right, trailhead proposes a complete one with the reason for each change, and writes it only on your yes. Without a map number it asks which map when several are open. To move a single ticket just say `put #450 before #412` (`after` and `first` work too), or name several: `put #450 and #451 before #412`. An order that puts a ticket ahead of its open blocker is refused, naming the blocker.
+- **A resume checks what landed since the pause (#446).** The checkpoint records the commit the work stood on. If later commits touched the files of the plan, trailhead says which ones, and plans again when the next step no longer holds. Checkpoints written before this version skip the check and say so.
+- **Failed attempts are remembered (#448).** The executor and fix agents report the approaches they tried and dropped, with the evidence. They stay on the ticket and in the pause checkpoint, so the next agent or session does not retry them without a new reason.
+- **Silenced checks are reported (#449).** The code review reports each new `@ts-ignore`, `eslint-disable`, `# noqa` and the like, and each check turned down in its config, unless the ticket, the plan or a concrete limit of a tool explains it. It is Critical when the silenced error points at a real bug.
+
+### Changed
+- **An outdated test stops the work instead of bending the code (#447).** When a recorded decision or an earlier deliberate change contradicts an existing test, the agent reports it and you decide whether to update the test or fix the code. No earlier commit is undone just to turn a test green. An autonomous run parks the ticket for you.
+
+### Fixed
+- **Tickets whose code lives in a submodule.** The codebase check at the end of a ticket, the code review, the verify step and the audit now also find commits that name the ticket as `Refs: owner/repo#123`. Before, only `Refs: #123` counted.
+- **False update notice.** The update check reads the version from the installed plugin files. It could announce a version you already had when Claude Code's own record was behind.
+
 ## 0.26.0 (2026-12-22)
 
 ### Why
