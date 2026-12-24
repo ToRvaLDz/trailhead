@@ -99,7 +99,7 @@ La documentazione è in inglese.
 
 - 🧠 [**Core concepts**](https://trailhead.marcomigozzi.it/docs/concepts): mappe, frontier, fog, ancore
 - 🔄 [**Workflow**](https://trailhead.marcomigozzi.it/docs/workflow): il ciclo di vita e un esempio completo
-- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): tutti i 24 verbi
+- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): tutti i 25 verbi
 - 👥 [**Working as a team**](https://trailhead.marcomigozzi.it/docs/teamwork): prenotazione, isolamento, cattura dalla CI
 - 🎨 [**Design mockups**](https://trailhead.marcomigozzi.it/docs/design): vederlo prima di costruirlo
 - ⚙️ [**Configuration**](https://trailhead.marcomigozzi.it/docs/configuration): modelli, TDD, isolamento

@@ -97,7 +97,7 @@ On Codex the entry point is `$trailhead`. Every option is in [Getting started](h
 
 - 🧠 [**Core concepts**](https://trailhead.marcomigozzi.it/docs/concepts): maps, frontier, fog, anchors
 - 🔄 [**Workflow**](https://trailhead.marcomigozzi.it/docs/workflow): the lifecycle and a worked example
-- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): all 24 verbs
+- ⌨️ [**Commands**](https://trailhead.marcomigozzi.it/docs/commands): all 25 verbs
 - 👥 [**Working as a team**](https://trailhead.marcomigozzi.it/docs/teamwork): claiming, isolation, CI capture
 - 🎨 [**Design mockups**](https://trailhead.marcomigozzi.it/docs/design): see it before it's built
 - ⚙️ [**Configuration**](https://trailhead.marcomigozzi.it/docs/configuration): models, TDD, isolation

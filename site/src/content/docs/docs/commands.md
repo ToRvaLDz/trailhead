@@ -7,7 +7,7 @@ description: The full verb list, grouped by cluster, with a guide page per clust
 
 Every verb is also a namespaced command (`/trailhead:new`, `/trailhead:work`, `/trailhead:bug`, …) so typing `/trailhead` lists them all in the command picker. `/trailhead <verb>` and `/trailhead:<verb>` are equivalent.
 
-There are 24 verbs in five clusters. Each row below links to that verb's guide, which gives its syntax, arguments, what it does step by step, what it writes, and an example:
+There are 25 verbs in five clusters. Each row below links to that verb's guide, which gives its syntax, arguments, what it does step by step, what it writes, and an example:
 
 - [Chart](/docs/commands/chart): start a map or bring outside work into it.
 - [Work](/docs/commands/work): resolve tickets and manage their lifecycle.
