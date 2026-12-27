@@ -2,6 +2,11 @@
 
 All notable changes to trailhead are recorded here. This project follows [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+- **The installer no longer wipes a settings file it cannot read (#456).** With a syntax error in `settings.json` or `hooks.json`, or a `config.toml` it had no permission to read, install, update and uninstall replaced the file and lost your settings. Now they stop before changing anything and name the file to fix.
+
 ## 0.27.0 (2026-12-24)
 
 ### Why

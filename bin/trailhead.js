@@ -32,6 +32,7 @@ const { spawnSync } = require('child_process');
 const { getHost, configDirFor, codexVersionGate } = require('./lib/host-descriptor.js');
 const { codexLayout, convertToCodex, injectCodexAdapterHeader, codexAgentsYaml, codexClusterAgentsYaml, codexHookEntries, enableCodexHooksFeature, codexAgentTomlPlan, codexVerbSkillPlan, enableCodexMultiAgentV2Feature } = require('./lib/codex-projection.js');
 const { sharedCoreFiles, claudeVerifySpec, codexVerifySpec, verifyInstall, formatVerifyFailure, formatVerifyWarnings } = require('./lib/install-verify.js');
+const { readSettingsText, readHookSettings } = require('./lib/settings-file.js');
 
 const PKG = path.resolve(__dirname, '..');
 const SRC = path.join(PKG, 'plugins', 'trailhead');
@@ -133,6 +134,8 @@ if (unknownArg) {
 
 const rmrf = (p) => fs.rmSync(p, { recursive: true, force: true });
 const ensure = (p) => fs.mkdirSync(p, { recursive: true });
+// Lenient: only for files the installer never writes back. A user settings file
+// goes through lib/settings-file.js, which refuses what it cannot read (#456).
 const readJSON = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return {}; } };
 const writeJSON = (p, o) => { ensure(path.dirname(p)); fs.writeFileSync(p, JSON.stringify(o, null, 2) + '\n'); };
 
@@ -361,6 +364,10 @@ function copyAgentFiles(destAgentsDir, { useSymlink = false } = {}) {
   return names;
 }
 
+// The hook events each host's install and uninstall edit.
+const CLAUDE_HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'SessionStart'];
+const CODEX_HOOK_EVENTS = [...CLAUDE_HOOK_EVENTS, 'Stop'];
+
 function addHook(s, event, matcher, command) {
   s.hooks = s.hooks || {};
   s.hooks[event] = s.hooks[event] || [];
@@ -368,7 +375,7 @@ function addHook(s, event, matcher, command) {
   if (present) return false;
   let group = s.hooks[event].find((g) => g.matcher === matcher);
   if (!group) { group = { matcher, hooks: [] }; s.hooks[event].push(group); }
-  group.hooks.push({ type: 'command', command });
+  group.hooks = [...(group.hooks || []), { type: 'command', command }];
   return true;
 }
 function stripHook(s, event, substr) {
@@ -385,6 +392,8 @@ function stripLegacyBashGuards(s) {
 
 function uninstallClaude(configDir) {
   const P = claudePaths(configDir);
+  // Refuse a settings file we could not write back faithfully, before anything is removed (#456).
+  readHookSettings(P.settings, CLAUDE_HOOK_EVENTS);
   // Sweep every trailhead-owned skill dir (current set + any stale dir a prior
   // layout left that this package no longer ships), never the shared dir itself.
   sweepTrailheadSkills(path.join(configDir, 'skills'));
@@ -396,7 +405,7 @@ function uninstallClaude(configDir) {
   // Remove only trailhead's own lib files by name: the hooks/lib dir is shared
   // with other plugins, so never rmrf the whole dir.
   HOOK_LIB_FILES.forEach((f) => rmrf(path.join(P.hooksDir, 'lib', f)));
-  const s = readJSON(P.settings);
+  const s = readHookSettings(P.settings, CLAUDE_HOOK_EVENTS);
   stripLegacyBashGuards(s);
   stripHook(s, 'PreToolUse', 'trailhead-bash-guards.js');
   stripHook(s, 'PreToolUse', 'trailhead-secret-read-guard.js');
@@ -409,6 +418,8 @@ function uninstallClaude(configDir) {
 
 function installClaude(configDir, { useSymlink }) {
   const P = claudePaths(configDir);
+  // Refuse a settings file we could not write back faithfully, before anything is placed (#456).
+  readHookSettings(P.settings, CLAUDE_HOOK_EVENTS);
   const hookCmd = (name) => `node "${path.join(P.hooksDir, name)}"`;
 
   // Place each engine skill dir as a sibling under configDir/skills so the
@@ -441,7 +452,7 @@ function installClaude(configDir, { useSymlink }) {
     fs.writeFileSync(path.join(configDir, 'trailhead', 'VERSION'), pkgVersion + '\n');
   }
 
-  const s = readJSON(P.settings);
+  const s = readHookSettings(P.settings, CLAUDE_HOOK_EVENTS);
   // Migration: an earlier install registered each Bash guard on its own; the
   // merged entrypoint below replaces all six.
   stripLegacyBashGuards(s);
@@ -607,6 +618,9 @@ function installCodex(configDir, { useSymlink }) {
   if (gate.undetermined) console.warn(`⚠ ${gate.message}`);
 
   const L = codexLayout(configDir);
+  // Refuse a settings file we could not write back faithfully, before anything is placed (#456).
+  readHookSettings(L.hooksJson, CODEX_HOOK_EVENTS);
+  readSettingsText(L.configToml);
 
   if (useSymlink) {
     console.log('Note: on Codex, --symlink links the verbatim artifacts (hooks, templates) into the package source for live edits; the skill files are text-converted at install, so they are written (projected), not linked.');
@@ -675,7 +689,7 @@ function installCodex(configDir, { useSymlink }) {
   // Claude-Code-specific (see codexHookEntries), so it is neither copied nor
   // registered here.
   copyHookScripts(L.hooksScriptsDir, { useSymlink, exclude: CODEX_HOOK_EXCLUDE });
-  const h = readJSON(L.hooksJson);
+  const h = readHookSettings(L.hooksJson, CODEX_HOOK_EVENTS);
   // Migration: strip a pre-#169 search-guard registration. Its target is
   // always gone now (search-guard is never copied to Codex), so a prior
   // install's stale entry would otherwise fail the post-install check below.
@@ -684,8 +698,7 @@ function installCodex(configDir, { useSymlink }) {
   writeJSON(L.hooksJson, h);
 
   // Feature flag: Codex gates the hook bus behind features.hooks = true.
-  let current = '';
-  try { current = fs.readFileSync(L.configToml, 'utf8'); } catch { current = ''; }
+  let current = readSettingsText(L.configToml);
   const updatedToml = enableCodexHooksFeature(current);
   let featureManual = false;
   if (updatedToml && typeof updatedToml === 'string') {
@@ -777,6 +790,8 @@ function installCodex(configDir, { useSymlink }) {
 
 function uninstallCodex(configDir) {
   const L = codexLayout(configDir);
+  // Refuse a settings file we could not write back faithfully, before anything is removed (#456).
+  readHookSettings(L.hooksJson, CODEX_HOOK_EVENTS);
   // Sweep the dispatcher, _shared, the clusters, and the per-verb skills.
   sweepTrailheadSkills(L.skillsRoot);
   // sweep any pre-#25 layout AND the #42 prompt shims from prompts/
@@ -798,7 +813,7 @@ function uninstallCodex(configDir) {
   // them for other hooks/agents, mirroring how uninstallClaude leaves
   // settings.json flags alone.
   if (fs.existsSync(L.hooksJson)) {
-    const h = readJSON(L.hooksJson);
+    const h = readHookSettings(L.hooksJson, CODEX_HOOK_EVENTS);
     // The merged Bash guard entry, plus every legacy per-guard registration
     // (commit, secret, install, body, and the pre-#169 search-guard one).
     stripHook(h, 'PreToolUse', 'trailhead-bash-guards.js');
