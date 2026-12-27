@@ -5,6 +5,7 @@ All notable changes to trailhead are recorded here. This project follows [Semant
 ## Unreleased
 
 ### Fixed
+- **Naming a secret file no longer loses the whole command (#454).** Checking that `.env` exists, listing it, deleting it, changing its permissions or adding it to `.gitignore` is now allowed, because none of these prints its content. Anything that could show the content, or pass the name on to a command that does, is still blocked. Two reads that got through are now blocked too: `cat<.env`, with `<` glued to the word before it, and `git check-ignore --stdin < .env`.
 - **The installer no longer wipes a settings file it cannot read (#456).** With a syntax error in `settings.json` or `hooks.json`, or a `config.toml` it had no permission to read, install, update and uninstall replaced the file and lost your settings. Now they stop before changing anything and name the file to fix.
 
 ## 0.27.0 (2026-12-24)
