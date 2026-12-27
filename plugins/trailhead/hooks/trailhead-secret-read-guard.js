@@ -90,7 +90,11 @@
 // prints the file's lines).
 // #454: an existence check or a delete no longer loses the whole command. The operands of
 // `test` / `[` / `[[`, `rm`, `touch` and `chmod` are exempt positions, each behind a closed option
-// set (lib/name-only-positions.js), unless the command reads `$_` or redefines the verb.
+// set (lib/name-only-positions.js), unless the command reads `$_` or redefines the verb. The name
+// printers (`ls`, `stat`, `find`, `echo`, `printf`, `git status`, `git diff --stat|--name-only`,
+// the `git log --grep=` word) are exempt only at the top level of a command with no pipe,
+// substitution, outer redirect or definition, and only when their output goes to `/dev/null`, a
+// file descriptor or, for `echo` / `printf`, an ignore file.
 //
 // #273: a command carried in a git config value (`git -c alias.x="!cat .env" x`,
 // `-c core.pager=...`, `--config-env=core.pager=VAR` with VAR assigned in the same

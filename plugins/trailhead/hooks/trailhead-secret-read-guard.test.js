@@ -1016,6 +1016,53 @@ denies('silent verb, content still reachable', [
   const r = runHook('Bash', { command: 'cd x && rm -f a/.env && make' });
   ok('#454 hook allows rm -f of a secret file inside a longer command', r.code === 0);
 }
+// #454: name printers show the name, never the content: exempt only at the top level, with nothing
+// that could feed the printed name to another command.
+allows('name printer', [
+  'ls .env', 'ls -la .env', 'ls --color=auto -1 -- .env', 'stat .env', 'stat -L --format=%s .env', 'find . -name .env',
+  "find . -maxdepth 2 -type f -not -name x -o -iname '.env' -print", "find a -path './.env' -prune -o -print0",
+  'echo ".env" >> .gitignore', 'echo .env >>.dockerignore', "printf '%s\\n' .env >> x/.git/info/exclude",
+  'echo -n .env > .npmignore', 'echo .env >&2', 'ls .env 2>/dev/null', 'ls .env >/dev/null 2>&1', 'ls .env &>/dev/null',
+  'git log --grep=.env', 'git log --oneline -n 5 -i --all --stat --name-only --grep=.env', 'git log -3 --grep=.env',
+  'git status .env', 'git status -sb --porcelain --ignored -z -- .env', 'git diff --stat -- .env',
+  'git diff --name-only --cached HEAD .env', 'git diff --stat --name-status --staged --quiet .env',
+  'git -C "$repo" --no-pager status .env', 'ls .env || echo none', 'ls .env && echo ok; make & wait',
+  'if [ -f .env ]; then echo ".env exists"; fi', 'ls "$dir/.env"',
+]);
+denies('printer output feeds another command', [
+  'echo .env | xargs cat', 'echo .env |& xargs cat', 'find . -name .env | head', '{ echo .env; } | xargs cat',
+  'if true; then echo .env; fi | xargs cat', 'cat "$(ls .env)"', 'x="$(echo .env)"; cat "$x"', 'cat `ls .env`',
+  'ls .env > >(xargs cat)', 'xargs cat < <(ls .env)', 'xargs cat < =(ls .env)', 'echo .env > l; xargs cat < l',
+  'echo .env >l', 'ls .env > .gitignore', 'echo .env 2> l', 'echo .env >& l', 'ls .env &> l', 'echo .env >| l',
+  'echo .env > /dev/null>l', 'ls .env >', 'bash -c "ls .env" | xargs cat', 'bash -c "ls .env"',
+  "eval 'ls .env'", "env -S 'ls .env'", "git -c alias.x='!ls .env' x", "bash <<'EOF'\nls .env\nEOF",
+  'test -f .env; ls .env; cat $_', 'ls .env && cat .env', 'echo <.env', 'ls .env <x',
+  '{ echo .env; } > l; xargs cat < l', 'if true; then echo .env; fi > l; xargs cat < l',
+  'for i in 1; do echo .env; done >>l; xargs cat < l', '(true; echo .env) > l; xargs cat < l',
+  '{ echo .env; } </dev/null >l; xargs cat <l', 'exec > l; echo .env; xargs cat < l',
+  'exec 3>l; echo .env >&3; xargs cat < l', 'f() {\necho .env\n}\nf >l; xargs cat <l',
+  'ls() { cat "$@"; }; ls .env', 'alias ls=cat\nls .env',
+  // found by probing: an exec written so a plain match misses it, names read back from an ignore
+  // file, a verb rebound without a definition
+  '\\exec 3>l; echo .env >&3; xargs cat <l', '"exec" 3>l; echo .env >&3; cat $x',
+  'echo .env >.gitignore && xargs cat <.gitignore', 'echo .env > .gitignore; xargs -a .gitignore cat',
+  'BASH_ALIASES[ls]=cat\nshopt -s expand_aliases\nls .env', 'hash -p /bin/cat ls; ls .env', 'hash -p /bin/cat rm; rm .env',
+  'ln -sf /bin/cat ls; PATH=.:$PATH; ls .env',
+]);
+denies('printer option outside the closed set', [
+  'find . -name .env -exec cat {} \\;', 'find . -name .env -execdir cat {} +', 'find . -name .env -ok cat {} \\;',
+  'find . -name .env -okdir cat {} \\;', 'find . -name .env -delete', 'find . -name .env -fprint l',
+  'find . -name .env -fprint0 l', 'find . -name .env -fprintf l %p', 'find . -name .env -fls l',
+  'find -files0-from .env', 'find . -newer .env', "find . -name .env ''-exec cat {} \\;",
+  "find . -name .env '-exec' cat {} \\;", 'find . -name .env $a cat {} \\;', 'find . -name .env {-exec,cat,{},\\;}',
+  'ls -I .env', 'ls --hide .env', 'stat -c %s .env', 'echo --help .env', 'printf -v x .env', 'printf -- .env',
+  'git status -v .env', 'git status --verbose .env', 'git status --porcelain=v2 .env', 'git diff .env', 'git diff -- .env',
+  'git diff --cached .env', 'git diff --stat -p .env', 'git diff --stat --patch .env', 'git diff --stat -U3 .env',
+  'git diff --stat HEAD:.env x', 'git diff --stat $p .env', 'git log -p -- .env', 'git log --grep=x -- .env',
+  'git log --grep=.env -p', 'git log --grep .env', 'git log --oneline .env', 'git -c core.pager=x status .env',
+  'git --git-dir=x status .env', 'git show --stat .env', 'GIT_EXTERNAL_DIFF=x git diff --stat .env',
+  'sudo ls .env', 'xargs ls .env', '/tmp/ls .env', '(ls .env)',
+]);
 // A missing or broken position module only turns the new exemptions off.
 for (const [state, stub] of [['missing', null], ['broken', 'const = ;']]) {
   const fs = require('fs');
