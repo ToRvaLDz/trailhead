@@ -984,4 +984,61 @@ for (const command of [
   ok(`#454 allow (name-only position, no secret redirect): ${command}`, !detectSecretRead('Bash', { command }));
 }
 
+const allows = (group, commands) => {
+  for (const command of commands) ok(`#454 allow (${group}): ${command}`, !detectSecretRead('Bash', { command }));
+};
+const denies = (group, commands) => {
+  for (const command of commands) ok(`#454 deny (${group}): ${command}`, !!detectSecretRead('Bash', { command }));
+};
+
+// #454: silent verbs print no file content and no name, so their operands are exempt anywhere.
+allows('silent verb', [
+  'test -f .env', '[ -f .env ] && echo ok', '[[ -f .env ]]', 'test ! -e .env', 'test .env = x', 'rm .env', 'rm -f .env',
+  'rm -if -- .env', 'rm --force a/.env', 'touch .env', 'touch -acm --no-create .env', 'chmod 600 .env', 'chmod -f u+x,go-r .env',
+  'cd x && rm -f a/.env && make', 'test -e a/.env || cp .env.example a/.env; ps aux | grep x',
+  'if test -f .env; then echo y; fi', 'while ! [ -f .env ]; do sleep 1; done', '{ rm -f .env; }', 'bash -c "rm -f .env"',
+  'rm -f "$dir/.env"', 'test -f .env >/dev/null 2>&1', 'echo "$(test -f .env && echo y)"',
+]);
+denies('option outside the closed set', [
+  'rm -r .env', 'rm -R .env', 'rm -rf .env', 'rm --recursive .env', 'rm --recurs .env', 'rm -d .env', 'rm -v .env', 'rm .env -r',
+  'rm "-r" .env', 'rm {x,-r} .env', "rm $'-r' .env", 'touch -r .env x', 'touch --reference=.env x', 'chmod -R 600 .env',
+  'chmod -v 600 .env', 'chmod -c 600 .env', 'chmod --reference=.env x', 'chmod .env', 'test -v .env', 'test -n .env',
+  '[ .env -eq 1 ]',
+]);
+denies('silent verb, content still reachable', [
+  'cat .env', 'test -f .env && cat $_', 'test -f .env && cat ${_}', 'x=_; test -f .env; cat "${!x}"',
+  'declare -n r=_; test -f .env; cat $r', 'rm x < .env', 'test -f x <.env', 'rm x<.env', 'test -f x > y < .env',
+  '[ -f x ] > .env', 'rm() { cat "$@"; }; rm .env', 'function test { cat "$2"; }; test -f .env',
+  'alias rm=cat; rm .env', 'sudo rm .env', 'env rm .env', 'xargs rm .env', 'A=1 rm .env', '/tmp/rm .env', 'rm .env && cat .env',
+  'test -f "$(cat .env)"', 'rm ${x:-.env}',
+]);
+{
+  const r = runHook('Bash', { command: 'cd x && rm -f a/.env && make' });
+  ok('#454 hook allows rm -f of a secret file inside a longer command', r.code === 0);
+}
+// A missing or broken position module only turns the new exemptions off.
+for (const [state, stub] of [['missing', null], ['broken', 'const = ;']]) {
+  const fs = require('fs');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'th454-'));
+  fs.cpSync(path.join(__dirname, 'lib'), path.join(dir, 'lib'), { recursive: true });
+  const hook = path.join(dir, path.basename(HOOK));
+  fs.copyFileSync(HOOK, hook);
+  const lib = path.join(dir, 'lib', 'name-only-positions.js');
+  if (stub === null) fs.rmSync(lib, { force: true });
+  else fs.writeFileSync(lib, stub);
+  const code = (command) => {
+    try {
+      execFileSync('node', [hook], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }), stdio: 'pipe' });
+      return 0;
+    } catch (e) {
+      return e.status;
+    }
+  };
+  ok(`#454 ${state} lib: the guard still blocks cat .env`, code('cat .env') === 2);
+  ok(`#454 ${state} lib: the new exemption is off`, code('rm -f a/.env') === 2);
+  ok(`#454 ${state} lib: the glued redirect still blocks`, code('cat<.env') === 2);
+  ok(`#454 ${state} lib: the old exemption stays`, code('cp .env.example .env') === 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);

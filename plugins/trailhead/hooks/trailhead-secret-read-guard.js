@@ -88,6 +88,9 @@
 // #454: an unquoted `<` inside a word starts an input redirect too (`cat<.env`), and a redirect
 // operator or its target is never a name-only position (`git check-ignore --stdin < .env`
 // prints the file's lines).
+// #454: an existence check or a delete no longer loses the whole command. The operands of
+// `test` / `[` / `[[`, `rm`, `touch` and `chmod` are exempt positions, each behind a closed option
+// set (lib/name-only-positions.js), unless the command reads `$_` or redefines the verb.
 //
 // #273: a command carried in a git config value (`git -c alias.x="!cat .env" x`,
 // `-c core.pager=...`, `--config-env=core.pager=VAR` with VAR assigned in the same
@@ -445,6 +448,44 @@ function exemptAllows(ex, raw, redirect) {
   if (!ex) return false;
   if (!redirect && !EXEMPT_READER_VERBS.has(ex.bin)) return false;
   return rawPathExempt(raw, ex.cwd);
+}
+
+// --- #454: name-only positions (lib/name-only-positions.js) ------------------------
+
+let positionsLib; // loaded on first use: a missing or broken lib only switches these exemptions off
+function loadPositionsLib() {
+  if (positionsLib === undefined) {
+    try {
+      positionsLib = require('./lib/name-only-positions.js');
+    } catch {
+      positionsLib = null;
+    }
+  }
+  return positionsLib;
+}
+
+// What the whole command allows, or null (no new exemption). `top` marks the command as typed,
+// not a text nested in it.
+function positionScope(command) {
+  const lib = loadPositionsLib();
+  try {
+    return lib ? { ...lib.commandContext(command), top: true } : null;
+  } catch {
+    return null;
+  }
+}
+
+const nestedScope = (scope) => scope && { ...scope, top: false };
+
+// The statement's name-only indices: the git / cp / mv ones plus the #454 positions.
+function statementSkipIndices(bin, words, scope) {
+  const known = nameOnlyTokenIndices(bin, words);
+  if (!scope) return known;
+  try {
+    return new Set([...known, ...loadPositionsLib().nameOnlyPositions(words, scope, shellUnquote)]);
+  } catch {
+    return known;
+  }
 }
 
 // --- #381: dedicated jq walk ----------------------------------------------------
@@ -1114,14 +1155,14 @@ function launcherCommandString(tokens) {
 // awk through the shared pattern-skipping walk (finding #4), and falls back
 // to the plain per-token walk for everything else (cat, head, redirects,
 // etc.).
-function scanStatementForSecretPath(stmt, ctx) {
+function scanStatementForSecretPath(stmt, ctx, scope) {
   const tokens = tokenize(stmt);
   if (!tokens.length) return null;
 
   const words = tokens.flatMap(splitInputRedirects); // #454
   const nested = extractNestedCommand(words);
   if (nested) {
-    const hit = scanBashForSecretPath(nested);
+    const hit = scanBashForSecretPath(nested, null, nestedScope(scope));
     if (hit) return hit;
     // fall through: also scan the wrapper statement's own tokens (e.g. a
     // stray `-f .env` on the wrapper itself) for defence in depth.
@@ -1130,14 +1171,14 @@ function scanStatementForSecretPath(stmt, ctx) {
   // #435: `env -S 'cat .env'`: the payload is scanned as a statement of its own.
   const split = envSplitStatement(tokens);
   if (split) {
-    const hit = scanStatementForSecretPath(split, null);
+    const hit = scanStatementForSecretPath(split, null, nestedScope(scope));
     if (hit) return hit;
   }
 
   // #273: a command carried in a git config value (`-c core.pager="cat .env"`).
   const git = extractGitConfigCommands(tokens);
   for (const text of git.commands) {
-    const hit = scanBashForSecretPath(text);
+    const hit = scanBashForSecretPath(text, null, nestedScope(scope));
     if (hit) return hit;
   }
   if (git.unresolved.length) {
@@ -1166,7 +1207,7 @@ function scanStatementForSecretPath(stmt, ctx) {
   // standalone docker-compose/podman-compose binaries) get --env-file's value
   // exempted; every other verb keeps today's behaviour unchanged.
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
-  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, nameOnlyTokenIndices(bin, words), ex, verb), verb);
+  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, statementSkipIndices(bin, words, scope), ex, verb), verb);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
@@ -1312,7 +1353,7 @@ function stdinScriptHit(pipe) {
 // an option value, or a `<` redirect target. Returns the offending token
 // (quotes/punctuation not necessarily stripped) or null. Best-effort: not a
 // full shell parser.
-function scanBashForSecretPath(cmd, ctx) {
+function scanBashForSecretPath(cmd, ctx, scope) {
   const work = [{ text: String(cmd), depth: 0 }];
   let bytes = 0;
   for (let w = 0; w < work.length; w++) {
@@ -1342,7 +1383,7 @@ function scanBashForSecretPath(cmd, ctx) {
     for (const entry of entries) {
       // #376: solo il testo di primo livello (w === 0) puo' essere esentato; un cd lo spegne
       if (ctx && CD_RE.test(entry.text)) ctx.cdSeen = true;
-      const hit = scanStatementForSecretPath(entry.text, w === 0 ? ctx : null);
+      const hit = scanStatementForSecretPath(entry.text, w === 0 ? ctx : null, w === 0 ? scope : nestedScope(scope));
       if (hit) return hit;
       const docs = bodies.slice(next, next + countHeredocs(entry));
       next += docs.length;
@@ -1428,7 +1469,7 @@ function detectSecretRead(toolName, toolInput, ctx) {
   if (toolName === 'Bash') {
     const cmd = input.command || '';
     const single = !MULTI_STATEMENT_RE.test(cmd);
-    const hit = scanBashForSecretPath(cmd, single ? ex : null);
+    const hit = scanBashForSecretPath(cmd, single ? ex : null, positionScope(cmd));
     if (hit) return typeof hit === 'object' ? hit : { path: hit }; // object: an unmodelled hit (#273)
     const um = unmodelledSecretPiece(cmd); // a final gate: the precise scan keeps priority
     return um ? { path: um.piece, unmodelled: um.hit } : null;
