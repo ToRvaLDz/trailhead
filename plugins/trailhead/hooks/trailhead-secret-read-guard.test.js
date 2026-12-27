@@ -956,4 +956,32 @@ for (const command of [
   ok(`#435 allow (cluster -c without a secret): ${command}`, !detectSecretRead('Bash', { command }));
 }
 
+// #454: an unquoted `<` inside a word starts an input redirect too (`cat<.env`), for every verb.
+for (const command of [
+  'cat<.env', 'cat x<.env', 'head -1<.env', 'grep x<.env', 'grep x <.env', 'grep <.env x', 'sed -n p<.env', 'jq .<.env',
+  'cat<.env>out', 'cat <.env>out', 'cat<>.env', 'cat x3<.env', "cat ''<.env", 'cat<".env"', 'wc -l<a<.env', 'bash -c "cat<.env"',
+  'echo "$(cat<.env)"', 'ls;cat<.env|wc', 'cat<${x:-.env}',
+]) {
+  ok(`#454 deny (glued input redirect): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+for (const command of [
+  'echo "a<.env"', "echo 'a<.env'", 'echo a\\<.env', 'cat<<EOF\nsee .env\nEOF', "cat<<<'see .env'", 'cat x<&3', 'cat<list.txt',
+  'cat<.env.example',
+]) {
+  ok(`#454 allow (no glued redirect from a secret file): ${command}`, !detectSecretRead('Bash', { command }));
+}
+
+// #454: a redirect operator and its target never sit in a name-only position.
+for (const command of [
+  'git check-ignore -v -n --stdin < .env', 'git check-ignore -v -n --stdin <.env', 'git check-ignore --stdin<.env',
+  'git check-ignore --stdin 0< .env', 'git ls-files x < .env', 'git rm --cached x <.env', 'cp x <.env', 'mv x<.env',
+]) {
+  ok(`#454 deny (redirect in a name-only statement): ${command}`, !!detectSecretRead('Bash', { command }));
+}
+for (const command of [
+  'git check-ignore --stdin < list.txt', 'git check-ignore -q .env', 'cp .env.example .env', 'git ls-files --error-unmatch .env 2>/dev/null',
+]) {
+  ok(`#454 allow (name-only position, no secret redirect): ${command}`, !detectSecretRead('Bash', { command }));
+}
+
 console.log(`✓ secret-read-guard: ${passed} assertions passed`);

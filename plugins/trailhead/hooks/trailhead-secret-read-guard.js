@@ -85,6 +85,9 @@
 // Known gap (write class, not read): the cp/mv destination exemption can move
 // a link prepared under a non-secret name onto `.env`
 // (`ln -s .env.example l && mv l .env`).
+// #454: an unquoted `<` inside a word starts an input redirect too (`cat<.env`), and a redirect
+// operator or its target is never a name-only position (`git check-ignore --stdin < .env`
+// prints the file's lines).
 //
 // #273: a command carried in a git config value (`git -c alias.x="!cat .env" x`,
 // `-c core.pager=...`, `--config-env=core.pager=VAR` with VAR assigned in the same
@@ -474,6 +477,47 @@ function parseInputRedirect(t) {
   return { target };
 }
 
+// #454: the raw token cut before each unquoted `<` that starts an input redirect (`cat<.env` is
+// `cat` `<.env`), and the redirect's target cut at a following `>`. A heredoc / here-string
+// (`<<`), an fd duplication (`<&`), a process substitution (`<(`) and a digits-only fd prefix stay whole.
+function splitInputRedirects(token) {
+  const parts = [];
+  let start = 0;
+  let quote = null; // `'`, `"`, or `$` for an ANSI-C `$'..'`
+  let reading = false; // inside an input redirect: an unquoted `>` ends its target
+  const cut = (at) => { parts.push(token.slice(start, at)); start = at; };
+  for (let i = 0; i < token.length; i++) {
+    const c = token[i];
+    if (quote) {
+      if (c === '\\' && quote !== "'") i++;
+      else if (c === (quote === '$' ? "'" : quote)) quote = null;
+    } else if (c === '\\') i++;
+    else if (c === '$' && token[i + 1] === "'") { quote = '$'; i++; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '>' && reading) { cut(i); reading = false; }
+    else if (c === '<') {
+      const next = token[i + 1];
+      if (next === '<') { while (token[i + 1] === '<') i++; continue; }
+      if (next === '&' || next === '(') continue;
+      if (i > start && !/^\d+$/.test(token.slice(start, i))) cut(i);
+      reading = true;
+      if (next === '>') i++; // `<>` is one operator
+    }
+  }
+  return [...parts, token.slice(start)];
+}
+
+// #454: the secret target of any input redirect of the statement, whatever the verb.
+function redirectReadHit(words, ex) {
+  for (let i = 0; i < words.length; i++) {
+    const redir = parseInputRedirect(stripTrailingPunct(words[i]));
+    if (!redir) continue;
+    const target = redir.target || stripTrailingPunct(words[i + 1] || '');
+    if (target && ((isSecretPathArg(target) && !exemptAllows(ex, target, true)) || expansionSecret(target))) return target;
+  }
+  return null;
+}
+
 // Short cluster (`-rn`, `-nf`, `-L/tmp`): updates the state; returns null if a letter is
 // unknown, otherwise how many extra tokens it consumes (0 or 1, for `-L dir`).
 function jqShortCluster(t, st) {
@@ -718,6 +762,14 @@ function copyDestinationIndices(operands) {
   return positional.length === 2 ? new Set([positional[1]]) : NO_SKIP;
 }
 
+// #454: a redirect operator (a word starting with one) and its target (the word after a
+// trailing operator) are never name-only positions: the shell opens that file itself.
+const REDIRECT_WORD_RE = /^(?:\d*|&)[<>]/;
+const REDIRECT_TAIL_RE = /[<>][|&]?$/;
+function withoutRedirects(indices, words) {
+  return new Set([...indices].filter((i) => !REDIRECT_WORD_RE.test(words[i]) && !REDIRECT_TAIL_RE.test(words[i - 1] || '')));
+}
+
 // Indici dei token (verbo incluso, indice 0) che lo statement consuma come
 // NOME e mai come CONTENUTO: pathspec di git check-ignore/ls-files/rm
 // --cached e destinazione di cp/mv. Solo queste posizioni saltano il
@@ -728,7 +780,7 @@ function nameOnlyTokenIndices(bin, tokens) {
   let indices = NO_SKIP;
   if (bin === 'git') indices = gitPathspecIndices(operands);
   else if (bin === 'cp' || bin === 'mv') indices = copyDestinationIndices(operands);
-  return new Set([...indices].map((k) => k + 1));
+  return withoutRedirects([...indices].map((k) => k + 1), tokens);
 }
 
 // Does `stmtTokens` invoke `bash -c "<cmd>"` / `sh -c "<cmd>"` / `eval
@@ -1066,7 +1118,8 @@ function scanStatementForSecretPath(stmt, ctx) {
   const tokens = tokenize(stmt);
   if (!tokens.length) return null;
 
-  const nested = extractNestedCommand(tokens);
+  const words = tokens.flatMap(splitInputRedirects); // #454
+  const nested = extractNestedCommand(words);
   if (nested) {
     const hit = scanBashForSecretPath(nested);
     if (hit) return hit;
@@ -1094,24 +1147,26 @@ function scanStatementForSecretPath(stmt, ctx) {
     return { path: git.unparsed[0], unmodelled: GIT_CONFIG_PARAMETERS_UNMODELLED(git.unparsed[0]) };
   }
 
-  const bin = basename(tokens[0]);
+  const bin = basename(words[0]);
   // #435: the verb past NAME=value prefixes decides the curl / httpie `name@f` rule
-  const verb = basename(unquoteWord(tokens[Math.min(skipEnvPrefix(tokens), tokens.length - 1)]));
+  const verb = basename(unquoteWord(words[Math.min(skipEnvPrefix(words), words.length - 1)]));
+  // #376: l'esenzione vale solo al livello alto e prima di ogni cd (ctx assente nei contesti annidati).
+  const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
+  const redirected = redirectReadHit(words, ex); // #454: before the verb walks
+  if (redirected) return tagExpansionHit(redirected, verb);
   if (SEARCH_VERBS.has(bin)) {
-    return tagExpansionHit(scanArgsSkippingPattern(tokens.slice(1), SEARCH_VERB_CONFIG[bin], (t) => isSecretPathArg(t) || expansionSecret(t)), verb);
+    return tagExpansionHit(scanArgsSkippingPattern(words.slice(1), SEARCH_VERB_CONFIG[bin], (t) => isSecretPathArg(t) || expansionSecret(t)), verb);
   }
   // #381: jq has its own walk; an unknown form falls back to the generic walk below.
   if (bin === 'jq') {
-    const jqHit = scanJqArgs(tokens.slice(1), ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null);
+    const jqHit = scanJqArgs(words.slice(1), ex);
     if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, verb);
   }
   // #180: docker/podman (incl. `docker compose` as a subcommand, and the
   // standalone docker-compose/podman-compose binaries) get --env-file's value
   // exempted; every other verb keeps today's behaviour unchanged.
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
-  // #376: l'esenzione vale solo al livello alto e prima di ogni cd (ctx assente nei contesti annidati).
-  const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
-  const plain = tagExpansionHit(scanTokensForSecretPath(tokens, exempt, nameOnlyTokenIndices(bin, tokens), ex, verb), verb);
+  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, nameOnlyTokenIndices(bin, words), ex, verb), verb);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
