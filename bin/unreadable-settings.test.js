@@ -131,5 +131,28 @@ for (const { host, file } of CASES) {
   ok('--codex uninstall never creates hooks.json', !fs.existsSync(path.join(dir, 'hooks.json')));
 }
 
+{
+  // A linked settings file is updated through the link, never replaced by a copy.
+  const dir = newDir();
+  const target = path.join(newDir(), 'real.json');
+  const link = path.join(dir, 'settings.json');
+  fs.writeFileSync(target, '{"model": "opus"}');
+  fs.symlinkSync(target, link);
+  ok('--claude install through a symlink: succeeds', run(dir, '--claude').status === 0);
+  ok('--claude install through a symlink: the link stays', fs.lstatSync(link).isSymbolicLink());
+  const saved = JSON.parse(fs.readFileSync(target, 'utf8'));
+  ok('--claude install through a symlink: the target is updated', saved.model === 'opus' && saved.hooks.PreToolUse.length > 0);
+}
+
+{
+  // Every event the Codex projection registers is shape-checked before anything is placed.
+  const { codexHookEntries } = require('./lib/codex-projection.js');
+  for (const event of new Set(codexHookEntries('x').map((e) => e.event))) {
+    const dir = newDir();
+    fs.writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify({ hooks: { [event]: { x: 1 } } }));
+    refuses(`--codex install, hooks.${event} is not a list`, dir, 'hooks.json', '--codex');
+  }
+}
+
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 console.log(`✓ unreadable settings files: ${passed} assertions passed`);
