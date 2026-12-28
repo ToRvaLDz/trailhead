@@ -1,0 +1,222 @@
+#!/usr/bin/env node
+'use strict';
+// trailhead revisit checks (self-contained, ships in templates/ so it reaches every
+// install channel). Keeps the record of the audit's public lookups of `Revisit if:`
+// conditions in one marked comment of the dashboard issue. The audit judges; this owns
+// the mechanics: find, trust, validate, splice, read back. #457.
+//
+// CLI:
+//   node trailhead-revisit-checks.js read --repo <owner/name>
+//
+// read prints
+//   {"status":"ok","issue","comment":url|null,"entries":[{decision,date,outcome,link}],
+//    "malformed":n,"duplicates":[urls],"ignored":n}
+// or {"status":"no-dashboard"}. Stored lines that fail the link and outcome rules are
+// counted in `malformed` and never returned.
+//
+// Every command prints exactly one JSON line on stdout; an error is
+// {"status":"error","reason":"...","written":bool} (never read it as "no record").
+// Exit 0 on an answered status, 1 on an error, 2 on a usage error (stderr).
+
+const { spawnSync } = require('child_process');
+const { gitEnv } = require('./trailhead-git-env.js');
+
+const DASHBOARD_LABEL = 'trailhead:dashboard';
+const MARKER = '<!-- trailhead:revisit-checks -->';
+const OUTCOMES = Object.freeze(['met', 'not met', 'unclear']);
+const WRITE_PERMISSIONS = Object.freeze(['ADMIN', 'MAINTAIN', 'WRITE']);
+const MAX_LINK = 300;
+const MAX_PAGES = 1000; // 1000 pages x 100 comments: far above any real thread
+const GH_TIMEOUT_MS = 30000;
+
+const RECORD_RE = /^- ([1-9]\d*) · (\d{4}-\d{2}-\d{2}) · (met|not met|unclear) · `([^`]+)`$/;
+const PRIVATE_SUFFIX_RE = /(^|\.)(localhost|local|internal|lan|home\.arpa|test)$/;
+const HOST_LABEL_RE = /^[a-z0-9_-]+$/;
+const CREDENTIAL_RE = /(^|[-_])(token|key|sig|signature|auth|session|code|password)$/;
+const FORBIDDEN_CHARS_RE = /[\s`<>\\\u0000-\u001f\u007f-\u009f]/;
+
+const DASHBOARD_QUERY = 'query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){viewerPermission issues(first:10,states:OPEN,labels:[$label]){nodes{number url}}}}';
+const COMMENTS_QUERY = 'query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{fullDatabaseId url body createdAt viewerDidAuthor author{login}}}}}}';
+
+const firstLine = (s) => String(s || '').split('\n').find((l) => l.trim()) || '';
+const stripCr = (line) => line.replace(/\r?\n$/, '').replace(/\r$/, '');
+
+function defaultGh(args) {
+  const r = spawnSync('gh', args, { encoding: 'utf8', env: gitEnv(), maxBuffer: 256 * 1024 * 1024, timeout: GH_TIMEOUT_MS });
+  return { status: r.status === null ? 1 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? String(r.error.message) : '') };
+}
+
+// --- links and stored lines ----------------------------------------------------
+
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+// The host forms under which the audited repository itself is reachable.
+function inOwnRepo(url, host, repo) {
+  const segments = url.pathname.split('/').filter(Boolean).map((s) => safeDecode(s).toLowerCase());
+  const at = host === 'api.github.com' ? 1 : 0;
+  if (!['github.com', 'www.github.com', 'raw.githubusercontent.com', 'api.github.com'].includes(host)) return false;
+  const [owner, name] = repo.toLowerCase().split('/');
+  return segments[at] === owner && String(segments[at + 1]).replace(/\.git$/, '') === name;
+}
+
+function hostProblem(host) {
+  const labels = host.split('.');
+  if (host.startsWith('[') || /^\d+$/.test(labels[labels.length - 1])) return 'the link host is an IP address';
+  if (labels.length < 2 || !labels.every((l) => HOST_LABEL_RE.test(l))) return 'the link host is not a public DNS name';
+  return PRIVATE_SUFFIX_RE.test(host) ? 'the link host is private' : null;
+}
+
+// Parameter names of the query and of a `key=value` fragment.
+function parameterNames(url) {
+  const inHash = url.hash.slice(1).split(/[?&#]/).filter((p) => p.includes('=')).map((p) => safeDecode(p.split('=')[0]));
+  return [...url.searchParams.keys(), ...inHash];
+}
+
+// null when `link` is a public https link that may be recorded, else the reason.
+function linkProblem(link, repo) {
+  if (typeof link !== 'string') return 'the link is not a string';
+  if (link.length > MAX_LINK) return `the link is longer than ${MAX_LINK} characters`;
+  if (FORBIDDEN_CHARS_RE.test(link)) return 'the link holds whitespace, a backtick, an angle bracket, a backslash or a control character';
+  if (!/^https:\/\/[^/]/i.test(link)) return 'the link is not an https URL';
+  const authority = link.slice('https://'.length).split(/[/?#]/)[0];
+  if (authority.includes('@')) return 'the link carries user info';
+  if (/:\d*$/.test(authority)) return 'the link names a port';
+  let url;
+  try { url = new URL(link); } catch { return 'the link does not parse as a URL'; }
+  const host = url.hostname.replace(/\.+$/, '');
+  const bad = hostProblem(host);
+  if (bad) return bad;
+  if (inOwnRepo(url, host, repo)) return 'the link points into the audited repository, which is not a public source';
+  const secret = parameterNames(url).find((n) => CREDENTIAL_RE.test(n.toLowerCase()));
+  return secret === undefined ? null : `the link parameter "${secret}" looks like a credential`;
+}
+
+// A valid stored line as { decision, date, outcome, link }, else null.
+function parseRecord(line, repo) {
+  const m = RECORD_RE.exec(stripCr(line));
+  if (!m || linkProblem(m[4], repo)) return null;
+  return { decision: Number(m[1]), date: m[2], outcome: m[3], link: m[4] };
+}
+
+// One entry per decision (the newest date, the later line on a tie) and the count of
+// list lines that are not valid records.
+function parseEntries(body, repo) {
+  const byDecision = new Map();
+  let malformed = 0;
+  for (const line of body.split('\n').map(stripCr).filter((l) => l.startsWith('- '))) {
+    const entry = parseRecord(line, repo);
+    if (!entry) { malformed++; continue; }
+    const seen = byDecision.get(entry.decision);
+    if (!seen || entry.date >= seen.date) byDecision.set(entry.decision, entry);
+  }
+  return { entries: [...byDecision.values()].sort((a, b) => a.decision - b.decision), malformed };
+}
+
+const isMarked = (body) => stripCr(body.split('\n')[0]) === MARKER;
+
+// --- tracker reads -------------------------------------------------------------
+
+// The `data` of one GraphQL call: { data } | { error }.
+function graphql(run, query, vars) {
+  const args = ['api', 'graphql', '-f', `query=${query}`];
+  for (const [key, value] of Object.entries(vars)) args.push(typeof value === 'number' ? '-F' : '-f', `${key}=${value}`);
+  const r = run(args);
+  if (r.status !== 0) return { error: `gh api graphql failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
+  let j;
+  try { j = JSON.parse(r.stdout); } catch { return { error: 'gh api graphql returned unparseable JSON' }; }
+  if (j && Array.isArray(j.errors) && j.errors.length) return { error: `graphql errors: ${firstLine(j.errors[0] && j.errors[0].message) || 'unknown'}` };
+  return j && j.data && j.data.repository ? { data: j.data.repository } : { error: 'gh api graphql returned no repository' };
+}
+
+// The single open dashboard issue: { issue: number|null, access } | { error }.
+function findDashboard(run, repo) {
+  const [owner, name] = repo.split('/');
+  const r = graphql(run, DASHBOARD_QUERY, { owner, name, label: DASHBOARD_LABEL });
+  if (r.error) return r;
+  const nodes = r.data.issues && r.data.issues.nodes;
+  if (!Array.isArray(nodes) || !nodes.every((n) => n && Number.isInteger(n.number))) return { error: 'the dashboard lookup returned unexpected JSON' };
+  if (nodes.length > 1) return { error: `more than one open ${DASHBOARD_LABEL} issue: ${nodes.map((n) => `#${n.number} ${n.url}`).join(', ')}` };
+  return { issue: nodes.length ? nodes[0].number : null, access: WRITE_PERMISSIONS.includes(r.data.viewerPermission) };
+}
+
+function toComment(n) {
+  if (!n || !/^\d+$/.test(String(n.fullDatabaseId)) || typeof n.url !== 'string' || typeof n.body !== 'string') return null;
+  if (typeof n.createdAt !== 'string' || typeof n.viewerDidAuthor !== 'boolean') return null;
+  return { id: String(n.fullDatabaseId), url: n.url, body: n.body, createdAt: n.createdAt, mine: n.viewerDidAuthor, login: (n.author && n.author.login) || null };
+}
+
+// One page: { nodes, hasNext, cursor } | { error }.
+function commentPage(run, vars) {
+  const r = graphql(run, COMMENTS_QUERY, vars);
+  if (r.error) return r;
+  const page = r.data.issue && r.data.issue.comments;
+  if (!page || !Array.isArray(page.nodes) || !page.pageInfo || typeof page.pageInfo.hasNextPage !== 'boolean') return { error: 'the comment listing returned unexpected JSON' };
+  const nodes = page.nodes.map(toComment);
+  if (nodes.includes(null)) return { error: 'the comment listing returned a malformed comment' };
+  return { nodes, hasNext: page.pageInfo.hasNextPage, cursor: page.pageInfo.endCursor };
+}
+
+// { comments } | { error }: never a partial list.
+function listComments(run, repo, issue) {
+  const [owner, name] = repo.split('/');
+  const comments = [];
+  const seen = new Set();
+  let after = null;
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const p = commentPage(run, { owner, name, number: issue, ...(after === null ? {} : { after }) });
+    if (p.error) return p;
+    comments.push(...p.nodes);
+    if (!p.hasNext) return { comments };
+    if (typeof p.cursor !== 'string' || !p.cursor || seen.has(p.cursor)) return { error: 'the comment listing gave a missing or repeated cursor' };
+    seen.add(p.cursor);
+    after = p.cursor;
+  }
+  return { error: `incomplete read: more than ${MAX_PAGES} pages of comments` };
+}
+
+// The marked comments that count: { comment, duplicates, ignored } | { error }.
+function findRecord(run, repo, dashboard) {
+  const listed = listComments(run, repo, dashboard.issue);
+  if (listed.error) return listed;
+  const marked = listed.comments.filter((c) => isMarked(c.body));
+  const trusted = marked.filter((c) => c.mine && dashboard.access);
+  return { comment: trusted[0] || null, duplicates: trusted.slice(1).map((c) => c.url), ignored: marked.length - trusted.length };
+}
+
+// --- commands ------------------------------------------------------------------
+
+function readCommand(run, o, emit) {
+  const fail = (reason) => { emit({ status: 'error', reason, written: false }); return 1; };
+  const dashboard = findDashboard(run, o.repo);
+  if (dashboard.error) return fail(dashboard.error);
+  if (dashboard.issue === null) { emit({ status: 'no-dashboard' }); return 0; }
+  const found = findRecord(run, o.repo, dashboard);
+  if (found.error) return fail(found.error);
+  const { entries, malformed } = parseEntries(found.comment ? found.comment.body : '', o.repo);
+  emit({ status: 'ok', issue: dashboard.issue, comment: found.comment ? found.comment.url : null, entries, malformed, duplicates: found.duplicates, ignored: found.ignored });
+  return 0;
+}
+
+// --- cli -----------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const cmd = argv[0];
+  if (cmd !== 'read') return { error: `usage: expected read, got: ${cmd === undefined ? '(nothing)' : cmd}` };
+  if (argv.length !== 3 || argv[1] !== '--repo') return { error: `usage: ${cmd} --repo <owner/name>` };
+  if (!/^[^/\s]+\/[^/\s]+$/.test(argv[2])) return { error: `usage: --repo must be owner/name, got: ${argv[2]}` };
+  return { cmd, repo: argv[2] };
+}
+
+function main(argv, { gh, stdout, stderr } = {}) {
+  const out = stdout || process.stdout;
+  const o = parseArgs(argv || []);
+  if (o.error) { (stderr || process.stderr).write(o.error + '\n'); return 2; }
+  const emit = (obj) => out.write(JSON.stringify(obj) + '\n');
+  return readCommand(gh || defaultGh, o, emit);
+}
+
+module.exports = { main, parseArgs, linkProblem };
+
+if (require.main === module) {
+  process.exit(main(process.argv.slice(2), {}));
+}
