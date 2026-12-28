@@ -22,6 +22,10 @@
 // "removed":[n],"restored":[n],"superseded":[n],"duplicates":[urls]} (--dry-run adds
 // "dryRun":true and writes nothing). Only the lines of the decisions named in the file
 // change, everything else stays byte-identical; the helper sets the date (UTC day).
+// The comment is then read back by id: a changed line found lost (absent, or as it was
+// before; a removed one back) is restored once, and a line that is neither is another
+// session's result, left in place and listed in `superseded`. A failure after the write
+// answers {"status":"error","written":true}, with "missing":[n] for lines still lost.
 // The whole new body is secret-scanned before every write; no guard, no write. There is
 // no lock: two updates at the same instant can lose a line.
 //
@@ -393,6 +397,42 @@ function plan(input, before, date, repo) {
   return { changes, set: sorted(touched.filter((n) => changes.get(n) !== null)), removed: sorted(touched.filter((n) => changes.get(n) === null)) };
 }
 
+// How each touched decision reads in `body`: lost (the change is not there, what was
+// there before is) or superseded (neither: another session's result).
+function compare(body, attempt, decisions, repo) {
+  const lost = [];
+  const superseded = [];
+  for (const n of decisions) {
+    const now = stateOf(body, n, repo);
+    const wrote = attempt.changes.get(n) || '';
+    if (now === wrote) continue;
+    if (now === stateOf(attempt.before, n, repo) || (now === '' && wrote !== '')) lost.push(n);
+    else superseded.push(n);
+  }
+  return { lost, superseded };
+}
+
+// Reads the comment back and restores lost lines once:
+// { restored, superseded } | { error, missing? }.
+function verify(run, repo, id, attempt, deps) {
+  const decisions = [...attempt.changes.keys()];
+  const first = getComment(run, repo, id);
+  if (first.error) return first;
+  const seen = compare(first.comment.body, attempt, decisions, repo);
+  if (!seen.lost.length) return { restored: [], superseded: seen.superseded };
+  const gaveUp = (error) => ({ error, missing: seen.lost });
+  const again = splice(first.comment.body, new Map(seen.lost.map((n) => [n, attempt.changes.get(n)])), repo);
+  const problem = scanProblem(again, deps.guard);
+  if (problem) return gaveUp(problem);
+  const sent = sendBody(run, updateArgs(repo, id), again, deps.tmpdir);
+  if (sent.error) return gaveUp(sent.error);
+  const second = getComment(run, repo, id);
+  if (second.error) return second;
+  const after = compare(second.comment.body, attempt, decisions, repo);
+  if (after.lost.length) return { error: 'lines are still missing after one restore', missing: after.lost };
+  return { restored: seen.lost, superseded: after.superseded };
+}
+
 function writeCommand(run, o, emit, deps) {
   const fail = (reason, extra = {}) => { emit({ status: 'error', reason, written: false, ...extra }); return 1; };
   const input = validateInput(o.input, o.repo);
@@ -421,7 +461,11 @@ function writeCommand(run, o, emit, deps) {
   const args = record.comment ? updateArgs(o.repo, record.comment.id) : createArgs(o.repo, dashboard.issue);
   const sent = sendBody(run, args, next, deps.tmpdir);
   if (sent.error) return fail(sent.error, { written: sent.written });
-  return done('ok', sent.comment.url, report);
+  const checked = verify(run, o.repo, sent.comment.id, { before, changes: wanted.changes }, deps);
+  if (checked.error) return fail(checked.error, { written: true, ...(checked.missing ? { missing: checked.missing.sort((a, b) => a - b) } : {}) });
+  const kept = (list) => list.filter((n) => !checked.superseded.includes(n));
+  const sorted = (list) => [...list].sort((a, b) => a - b);
+  return done('ok', sent.comment.url, { created: report.created, set: kept(report.set), removed: kept(report.removed), restored: sorted(checked.restored), superseded: sorted(checked.superseded) });
 }
 
 // --- cli -----------------------------------------------------------------------

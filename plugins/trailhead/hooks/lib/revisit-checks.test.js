@@ -394,5 +394,64 @@ for (const [name, guard] of [['a hit', { scan: () => 'token' }], ['no guard', nu
   ok('write: no temp file means nothing written', no.code === 1 && no.out.written === false && unstaged.writes() === 0);
 }
 
+// --- read back -------------------------------------------------------------------
+// Another session rewrites the comment right before the n-th read by id (1 is the
+// read before writing, 2 the first read-back).
+const meddle = (changes) => ({ get: (n, args, t) => { if (changes[n]) t.comments[0].body = changes[n](t.comments[0].body); return undefined; } });
+const OLD = rec(451, 'unclear');
+const session = (changes, value = { set: [NEW_ENTRY] }, start = bodyOf(rec(1), OLD)) => {
+  const t = makeTracker({ comments: [comment(1, start)], override: meddle(changes) });
+  return { t, r: write(t, value), body: () => t.comments[0].body };
+};
+for (const [name, lose] of [['absent', (b) => b.replace(`\n${NEW}`, '')], ['back to the old value', (b) => b.replace(NEW, OLD)]]) {
+  const s = session({ 2: lose });
+  eq(`read back: a line ${name} is restored`, [s.r.out.status, s.r.out.restored, s.r.out.set], ['ok', [451], [451]]);
+  ok(`read back: ${name}: one restore only`, s.t.counts.update === 2 && s.body().split(NEW).length === 2 && s.body().includes(rec(1)));
+}
+{
+  const s = session({ 2: (b) => b.replace(`\n${NEW}`, '').replace(rec(1), `${rec(1)}\n${rec(88)}`) });
+  ok('read back: the restore is applied onto the fresh body', s.body().includes(rec(88)) && s.body().includes(NEW));
+}
+{
+  const theirs = rec(451, 'met', 'https://example.org/other', '2026-12-28');
+  const s = session({ 2: (b) => b.replace(NEW, theirs) });
+  eq('read back: another session result is left and listed', [s.r.out.status, s.r.out.superseded, s.r.out.restored, s.r.out.set], ['ok', [451], [], []]);
+  ok('read back: it is not overwritten', s.t.counts.update === 1 && s.body().includes(theirs) && s.r.code === 0);
+}
+{
+  const s = session({ 2: (b) => `${b}\n${rec(1, 'met')}` }, { remove: [451] });
+  eq('read back: a removed line that stays gone is fine', [s.r.out.removed, s.r.out.restored], [[451], []]);
+  const back = session({ 2: (b) => `${b}\n${OLD}` }, { remove: [451] });
+  eq('read back: a removed line that is back is removed again', [back.r.out.status, back.r.out.restored], ['ok', [451]]);
+  ok('read back: it is gone', !back.body().includes(OLD));
+  const newer = session({ 2: (b) => `${b}\n${rec(451, 'met')}` }, { remove: [451] });
+  eq('read back: a newer line for a removed decision is left', [newer.r.out.superseded, newer.r.out.removed, newer.t.counts.update], [[451], [], 1]);
+}
+{
+  const drop = (b) => b.replace(`\n${NEW}`, '');
+  const s = session({ 2: drop, 3: drop });
+  eq('read back: still missing after one restore', [s.r.code, s.r.out.status, s.r.out.written, s.r.out.missing, s.t.counts.update], [1, 'error', true, [451], 2]);
+}
+{
+  const failAt = (at) => ({ get: (n) => (n === at ? res('', 1, 'gh: HTTP 502') : undefined) });
+  const t = makeTracker({ comments: [comment(1, bodyOf(rec(1)))], override: failAt(2) });
+  const r = write(t, { set: [NEW_ENTRY] });
+  ok('read back: a failed read reports written true', r.code === 1 && r.out.status === 'error' && r.out.written === true && r.out.missing === undefined);
+  const again = makeTracker({
+    comments: [comment(1, bodyOf(OLD))],
+    override: { get: (n, args, tr) => { if (n === 2) tr.comments[0].body = bodyOf(OLD); return undefined; }, update: (n) => (n === 2 ? http(403, 'Forbidden') : undefined) },
+  });
+  const lost = write(again, { set: [NEW_ENTRY] });
+  eq('read back: a failed restore names the missing lines', [lost.code, lost.out.written, lost.out.missing], [1, true, [451]]);
+  let scans = 0;
+  const guard = { scan: () => (++scans > 1 ? 'token' : null) };
+  const hit = makeTracker({ comments: [comment(1, bodyOf(OLD))], override: meddle({ 2: () => bodyOf(OLD) }) });
+  const blocked = write(hit, { set: [NEW_ENTRY] }, [], { guard });
+  ok('read back: the restore is scanned too', blocked.code === 1 && blocked.out.written === true && hit.counts.update === 1);
+  const made = makeTracker();
+  const created = write(made, { set: [NEW_ENTRY] });
+  ok('read back: a new comment is read back by id', created.out.status === 'ok' && made.calls.some((c) => c === 'api repos/o/r/issues/comments/500'));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`revisit-checks.test.js: ${passed} checks passed`);
