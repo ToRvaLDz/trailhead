@@ -543,16 +543,16 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   const own = commit(s.dir, { 'x.js': '1\n' }, 'own', 395);
   const tip = commit(s.dir, { 'y.js': '1\n', 'w.js': '1\n' }, 'outside', 7);
   const make = (stamps, legacyText) => bodyOf(
-    facet('None', stamps.none, ['z.js']), facet('Unknown', stamps.unknown, ['x.js', 'y.js'], stamps.unknown === tip ? 'Another ticket\'s words.' : 'Words.'), facet('Side', stamps.side, ['x.js', 'y.js']),
+    facet('None', stamps.none, ['x.js'], stamps.none === tip ? 'Another ticket\'s words.' : 'Words.'), facet('Unknown', stamps.unknown, ['x.js', 'y.js'], stamps.unknown === tip ? 'Another ticket\'s words.' : 'Words.'), facet('Side', stamps.side, ['x.js', 'y.js']),
     facet('Added', stamps.added, stamps.added === tip ? ['x.js', 'w.js'] : ['x.js'], 'Words.'), facet('Legacy', stamps.legacy, null, legacyText),
   );
   const old = { none: null, unknown: 'deadbee', side, added: s.c0, legacy: s.c0 };
   const t = makeTracker(make(old, 'Reads `x.js`.'));
   const before = save(JSON.stringify(run(argsOf(s, tip), t).json));
   t.set(make({ none: tip, unknown: tip, side: tip, added: tip, legacy: tip }, 'Reads `x.js` and `y.js`.'));
-  // restamps: Side's text is unchanged, Unknown's was changed by the ticket its `moved by` names
-  const lines = [...['Unknown', 'Side'].map((n) => `Codebase: ${n} restamped, no change (x.js: same)`), ...['Added', 'Legacy'].map((n) => `Codebase: ${n} patched`)];
-  const r = run(argsOf(s, tip, ['--before', before, '--comment-file', save([...lines, 'Codebase: Side moved by #7', 'Codebase: Unknown moved by #7'].join('\n'))]), t).json;
+  // restamps: Side's text is unchanged; None's and Unknown's was changed by the ticket their `moved by` names
+  const lines = [...['None', 'Unknown', 'Side'].map((n) => `Codebase: ${n} restamped, no change (x.js: same)`), ...['Added', 'Legacy'].map((n) => `Codebase: ${n} patched`)];
+  const r = run(argsOf(s, tip, ['--before', before, '--comment-file', save([...lines, 'Codebase: Side moved by #7', 'Codebase: Unknown moved by #7', 'Codebase: None moved by #7'].join('\n'))]), t).json;
   eq('added cite and legacy facet: the change shows up at the final check', names(r.pending), ['Added', 'Legacy']);
   eq('uncomparable stamps: reported, nothing pending because of them', r.uncompared.map((u) => `${u.name}:${u.reason}`), ['None:unstamped', 'Unknown:unknown', 'Side:not-ancestor']);
 }
