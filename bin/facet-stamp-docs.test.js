@@ -17,7 +17,9 @@ const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 
 const map = read(skills, '_shared', 'techniques', 'codebase-map.md');
 const substrate = read(skills, '_shared', 'substrate.md');
-const engines = read(skills, 'trailhead-work', 'references', 'ticket-engines.md');
+// A Resolve step is a first line plus its gate sub-bullets (#459): read it back as one line.
+const joinResolve = (src) => src.replace(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm, (step) => step.replace(/\n +- /g, ' '));
+const engines = joinResolve(read(skills, 'trailhead-work', 'references', 'ticket-engines.md'));
 const auditing = read(skills, 'trailhead-manage', 'references', 'auditing.md');
 const manage = read(docs, 'commands', 'manage.md');
 const concepts = read(docs, 'concepts.md');

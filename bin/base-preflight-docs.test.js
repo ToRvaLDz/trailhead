@@ -33,7 +33,9 @@ for (const [rel, needles] of Object.entries(EXPECT)) {
 }
 
 // Each engine call site names the preflight.
-const engines = read('trailhead-work/references/ticket-engines.md');
+// A Resolve step is a first line plus its gate sub-bullets (#459): read it back as one line.
+const joinResolve = (src) => src.replace(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm, (step) => step.replace(/\n +- /g, ' '));
+const engines = joinResolve(read('trailhead-work/references/ticket-engines.md'));
 const lines = engines.split('\n');
 const step = (prefix, from = 0) => lines.findIndex((l, i) => i >= from && l.startsWith(prefix));
 const buildVerify = step('4. **Verify**');

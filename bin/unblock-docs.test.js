@@ -8,7 +8,9 @@ const path = require('path');
 
 const skills = path.resolve(__dirname, '..', 'plugins', 'trailhead', 'skills');
 const read = (p) => fs.readFileSync(path.join(skills, p), 'utf8');
-const engines = read('trailhead-work/references/ticket-engines.md');
+// A Resolve step is a first line plus its gate sub-bullets (#459): read it back as one line.
+const joinResolve = (src) => src.replace(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm, (step) => step.replace(/\n +- /g, ' '));
+const engines = joinResolve(read('trailhead-work/references/ticket-engines.md'));
 const work = read('trailhead-work/SKILL.md');
 const commands = read('_shared/substrate-commands.md');
 const HELPER = 'trailhead-unblock.js --issue <n> --repo <owner/name>';

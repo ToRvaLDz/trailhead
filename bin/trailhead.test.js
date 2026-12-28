@@ -687,7 +687,9 @@ ok('source: inbox.md dropped-fog close drops any native sub-issue edge',
 
 // NEGATIVE invariant: the resolved-close paths (build/bug Resolve) must NOT
 // carry an eager edge-drop instruction; resolved edges stay for the progress bar.
-const ticketEnginesSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8');
+// A Resolve step is a first line plus its gate sub-bullets (#459): read it back as one line.
+const joinResolve = (src) => src.replace(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm, (step) => step.replace(/\n +- /g, ' '));
+const ticketEnginesSource = joinResolve(fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8'));
 ok('source: ticket-engines.md resolved-close path does NOT drop the native sub-issue edge',
   !/drop (its|any) native sub-issue edge/.test(ticketEnginesSource));
 
@@ -1847,7 +1849,7 @@ ok('(j) codex clean install: no ⚠ unverified', !codexInstallOut.includes('⚠ 
 // that requires every counted finding to carry one before a ticket can close.
 const codeReviewSourcePath183 = path.join(sourceSkillsDir, '_shared', 'techniques', 'code-review.md');
 const codeReviewSource183 = fs.readFileSync(codeReviewSourcePath183, 'utf8');
-const ticketEnginesSource183 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8');
+const ticketEnginesSource183 = joinResolve(fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8'));
 
 ok('code-review.md states the counts format right under the status tag',
   codeReviewSource183.includes('critical: <n> · warning: <n> · info: <n>'));

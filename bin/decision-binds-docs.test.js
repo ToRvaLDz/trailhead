@@ -31,12 +31,14 @@ ok('format: decision Revisit if after the summary', fmt.includes('Revisit if:'))
 ok('format: resolution row points at it', /\| Resolution \|.*Decisions so far line/.test(substrate));
 
 // Ogni scrittore punta al formato
+// A Resolve step is a first line plus its gate sub-bullets (#459): read it back as one line.
+const joinResolve = (src) => src.replace(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm, (step) => step.replace(/\n +- /g, ' '));
 const writers = {
   'work SKILL step 5': [read(`${SK}/trailhead-work/SKILL.md`), /^5\. Record the resolution:.*$/m],
   'decision Converge': [read(`${SK}/trailhead-work/references/ticket-engines.md`), /^2\. \*\*Converge\.\*\*.*$/m],
   'decision Complete a revisit': [read(`${SK}/trailhead-work/references/ticket-engines.md`), /^4\. \*\*Complete a revisit\.\*\*.*$/m],
-  'build Resolve': [read(`${SK}/trailhead-work/references/ticket-engines.md`), /^5\. \*\*Resolve\*\*: a resolution comment with what was done.*$/m],
-  'bug Resolve': [read(`${SK}/trailhead-work/references/ticket-engines.md`), /^5\. \*\*Resolve\*\*: a resolution comment \(cause \+ fix\).*$/m],
+  'build Resolve': [joinResolve(read(`${SK}/trailhead-work/references/ticket-engines.md`)), /^5\. \*\*Resolve\*\*: a resolution comment with what was done.*$/m],
+  'bug Resolve': [joinResolve(read(`${SK}/trailhead-work/references/ticket-engines.md`)), /^5\. \*\*Resolve\*\*: a resolution comment \(cause \+ fix\).*$/m],
   'auto merged slot': [read(`${SK}/trailhead-work/references/auto.md`), /^ *- `merged` or `already-merged`:.*$/m],
   'charting backfill': [read(`${SK}/trailhead-chart/references/charting.md`), /^3\. \*\*Backfill the decisions already made\.\*\*.*$/m],
 };
