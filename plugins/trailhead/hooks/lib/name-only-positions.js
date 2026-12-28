@@ -68,8 +68,12 @@ const LAST_ARG_RE = /\$_|\$\{[_!(]|\b(?:declare|local|typeset)\s+-[A-Za-z]*n/;
 // A silent verb redefined in the same command is not that verb any more.
 const REDEFINED_RE = /(?:^|[\s;&|(){}])(?:test|rm|touch|chmod)\s*\(\s*\)|\b(?:function|alias)\s+(?:test|rm|touch|chmod)\b/;
 
-// Whether the whole command allows the exemption. Read off the raw text, quotes included.
-const allowsSilentVerbs = (command) => !LAST_ARG_RE.test(command) && !REDEFINED_RE.test(command);
+// Whether the whole command allows the exemption. Read off the raw text, quotes included, with
+// line continuations joined as the shell does (`$\<newline>_` is `$_`).
+function allowsSilentVerbs(command) {
+  const text = String(command).replace(/\\\n/g, '');
+  return !LAST_ARG_RE.test(text) && !REDEFINED_RE.test(text);
+}
 
 // --- entry point -----------------------------------------------------------------
 

@@ -1028,7 +1028,7 @@ denies('default that assigns the name', [
   'test -f "${F:=.env}" && cat "$F"', '[ -f ${F=.env} ] && cat "$F"',
 ]);
 denies('last argument read back, each spelling', [
-  'test -f .env; cat "${(P)x}"', 'x=_; test -f .env; cat "${!x}"', 'typeset -n r=x; test -f .env',
+  'test -f .env; cat "${(P)x}"', 'x=_; test -f .env; cat "${!x}"', 'typeset -n r=x; test -f .env', 'test -f .env\ncat $\\\n_',
 ]);
 denies('verb rebound in the command', [
   'test () { cat "$2"; }; test -f .env', 'function rm { cat "$1"; }; rm .env',
