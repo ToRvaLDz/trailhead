@@ -128,6 +128,26 @@ let fileSeq = 0;
 function save(text) { const f = path.join(scratch, `f${fileSeq++}.txt`); fs.writeFileSync(f, text); return f; }
 const names = (list) => list.map((x) => x.name).sort();
 
+// --- #460: fixtures of the reason rule --------------------------------------------------
+function emptyRepo(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-facet-touch-test-'));
+  tmpDirs.push(dir);
+  git(dir, ['init', '-q', '-b', 'main']);
+  return { dir, c0: commit(dir, files, 'base') };
+}
+// A merge of a side branch holding `side` files into main after `main` files; `extra` is
+// written into the merge commit itself (a change neither parent made).
+function mergeSide(dir, branch, { side, main, extra = {}, refs }) {
+  git(dir, ['checkout', '-q', '-b', branch]);
+  commit(dir, side, `side ${branch}`, 7);
+  git(dir, ['checkout', '-q', 'main']);
+  commit(dir, main, `main ${branch}`);
+  git(dir, ['merge', '-q', '--no-ff', '--no-commit', branch]);
+  return commit(dir, extra, `merge ${branch}`, refs);
+}
+const argsOf = (s, floor, extra = []) => ['check', '--repo', s.dir, '--ticket', '395', '--issue', '5', '--floor', floor, ...extra];
+const reasonsOf = (json, name) => (json.reasons || []).find((r) => r.name === name);
+
 const S = mkrepo();
 
 // --- check / restamp: fully qualified trailers (the code is in another repo) ----------
@@ -434,6 +454,140 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   }
 }
 
+// --- final check: a reason for every changed cited file, and who moved the stamp ----------
+{
+  const s = emptyRepo({ 'x.js': '0\n', 'y.js': '0\n', 'z.js': '0\n' });
+  const own = commit(s.dir, { 'x.js': '1\n' }, 'own', 395);
+  const tip = commit(s.dir, { 'y.js': '1\n' }, 'outside', 7);
+  const alpha = (stamp, text, cites = ['x.js', 'y.js']) => facet('Alpha', stamp, cites, text);
+  const wye = (stamp, text) => facet('Wye', stamp, ['y.js'], text);
+  const zed = (stamp) => facet('Zed', stamp, ['z.js']);
+  const start = bodyOf(alpha(s.c0), wye(s.c0), zed(s.c0));
+  const t = makeTracker(start);
+  const before = save(JSON.stringify(run(argsOf(s, tip), t).json));
+  const final = (body, lines, extra = ['--before', before]) => {
+    t.set(body);
+    return run(argsOf(s, tip, [...extra, '--comment-file', save(lines.join('\n') + '\n')]), t);
+  };
+  const pendingOf = (body, lines) => names(final(body, lines).json.pending);
+  const YES = 'Codebase: Alpha patched (y.js: version bump only)';
+  const patched = bodyOf(alpha(tip, 'New words.'), wye(s.c0), zed(s.c0));
+  const restamped = bodyOf(alpha(tip), wye(s.c0), zed(s.c0));
+
+  eq('reason: a patch without it stays pending', pendingOf(patched, ['Codebase: Alpha patched']), ['Alpha']);
+  ok('reason: the problem names the file', /no reason for y\.js/.test(problems(final(patched, ['Codebase: Alpha patched']), 'Alpha').join()));
+  eq('reason: a patch with it clears', pendingOf(patched, [YES]), []);
+  eq('reason: a restamp with one of two stays pending', pendingOf(restamped, ['Codebase: Alpha restamped, no change (x.js: same)']), ['Alpha']);
+  eq('reason: a restamp with both clears', pendingOf(restamped, ['Codebase: Alpha restamped, no change (x.js: same; y.js: same)']), []);
+
+  // the union of the old and the new cites
+  eq('cites: a dropped cite still needs its reason', pendingOf(bodyOf(alpha(tip, 'New.', ['x.js']), wye(s.c0), zed(s.c0)), ['Codebase: Alpha patched']), ['Alpha']);
+  eq('cites: a dropped cite takes its reason', pendingOf(bodyOf(alpha(tip, 'New.', ['x.js']), wye(s.c0), zed(s.c0)), [YES]), []);
+
+  // moved, not flagged
+  const wMoved = bodyOf(alpha(tip, 'New.'), wye(tip), zed(s.c0));
+  eq('moved: no line is pending', pendingOf(wMoved, [YES]), ['Wye']);
+  ok('moved: asks for an own line or a `moved by` line', /moved by #<n>/.test(problems(final(wMoved, [YES]), 'Wye').join()));
+  eq('moved: a line naming another ticket clears, no reason asked', pendingOf(wMoved, [YES, 'Codebase: Wye moved by #7']), []);
+  eq('moved: a qualified reference too', pendingOf(wMoved, [YES, 'Codebase: Wye moved by own/repo#7']), []);
+  eq('moved: a line naming this ticket is pending', pendingOf(wMoved, [YES, 'Codebase: Wye moved by #395']), ['Wye']);
+  eq('moved: a malformed line is pending', pendingOf(wMoved, [YES, 'Codebase: Wye moved by someone']), ['Wye']);
+  eq('moved: an own restamp is judged, reason included', pendingOf(wMoved, [YES, 'Codebase: Wye restamped, no change (y.js: same)']), []);
+  eq('moved: an own line of the wrong kind is pending', pendingOf(wMoved, [YES, 'Codebase: Wye patched (y.js: same)']), ['Wye']);
+  const wPatched = bodyOf(alpha(tip, 'New.'), wye(tip, 'Other.'), zed(s.c0));
+  eq('moved: an own patch needs its reason', pendingOf(wPatched, [YES, 'Codebase: Wye patched']), ['Wye']);
+  eq('moved: an own patch with its reason clears', pendingOf(wPatched, [YES, 'Codebase: Wye patched (y.js: handled in #7)']), []);
+  const zMoved = bodyOf(alpha(tip, 'New.'), wye(s.c0), zed(tip));
+  eq('moved: nothing changed, a restamp on a cited file is accepted', pendingOf(zMoved, [YES, 'Codebase: Zed restamped, no change (z.js: same)']), []);
+  eq('moved: a flagged facet with only `moved by` is pending', pendingOf(patched, ['Codebase: Alpha moved by #7']), ['Alpha']);
+  eq('moved: by both, the own line decides and either kind is accepted', pendingOf(patched, ['Codebase: Alpha restamped, no change (x.js: same; y.js: handled in #7)', 'Codebase: Alpha moved by #7']), []);
+  eq('moved: by both, the reasons are still asked', pendingOf(patched, ['Codebase: Alpha patched', 'Codebase: Alpha moved by #7']), ['Alpha']);
+  eq('moved: a longer form of the same sha is no move', pendingOf(bodyOf(alpha(tip, 'New.'), wye(s.c0.slice(0, 9)), zed(s.c0)), [YES]), []);
+
+  // renamed or removed
+  const renamed = bodyOf(facet('Beta', tip, ['x.js', 'y.js']), wye(s.c0), zed(s.c0));
+  eq('renamed: the old name needs the reason', pendingOf(renamed, ['Codebase: Alpha patched', 'Codebase: Beta patched']), ['Alpha']);
+  eq('renamed: asked once, under the old name', pendingOf(renamed, [YES, 'Codebase: Beta patched']), []);
+  eq('removed: a flagged facet is not excused by `moved by`', pendingOf(bodyOf(wye(s.c0), zed(s.c0)), ['Codebase: Alpha moved by #7']), ['Alpha']);
+  const noWye = bodyOf(alpha(tip, 'New.'), zed(s.c0));
+  eq('removed: unflagged, stamp behind the floor, is pending', pendingOf(noWye, [YES]), ['Wye']);
+  eq('removed: it needs the reason', pendingOf(noWye, [YES, 'Codebase: Wye patched']), ['Wye']);
+  eq('removed: a patched line with the reason clears', pendingOf(noWye, [YES, 'Codebase: Wye patched (y.js: dropped with the module)']), []);
+  eq('removed: a `moved by` line clears', pendingOf(noWye, [YES, 'Codebase: Wye moved by #5']), []);
+
+  // the posted comment plus a supplemental one
+  const posted = save(`Codebase: Alpha patched\n`);
+  const supplement = (lines) => final(patched, lines, ['--before', before, '--comment-file', posted]);
+  eq('supplement: a later line replaces the earlier one', names(supplement([YES]).json.pending), []);
+  eq('supplement: a facet it does not restate keeps the posted line', names(supplement(['nothing']).json.pending), ['Alpha']);
+  eq('supplement: two lines in one file stay an error', names(supplement([YES, YES]).json.pending), ['Alpha']);
+  const moved = save(`${YES}\nCodebase: Wye moved by #7\n`);
+  eq('supplement: a `moved by` line of the posted comment survives', names(final(wMoved, ['nothing'], ['--before', before, '--comment-file', moved]).json.pending), []);
+
+  // without --before the lines are still judged, and the output says what was not checked
+  const bare = final(patched, ['Codebase: Alpha patched'], []);
+  eq('no --before: judged on the lines alone', [names(bare.json.pending), bare.json.warnings.length], [[], 1]);
+  ok('no --before: warns that earlier changes were not checked', /--before/.test(bare.json.warnings[0]));
+  ok('with --before: no warning', !('warnings' in final(patched, [YES]).json));
+  eq('plain check: no warning', 'warnings' in run(argsOf(s, tip), t).json, false);
+  fs.rmSync(path.join(s.dir, '.trailhead'), { recursive: true });
+  fs.writeFileSync(path.join(s.dir, '.trailhead'), 'not a directory');
+  const both = final(patched, [YES], []).json.warnings;
+  ok('no --before: the warning survives next to a failed record', both.length === 2 && /--before/.test(both[0]) && /facet-check\.json/.test(both[1]));
+}
+
+// --- final check: a stamp that was not there, a cite added, a legacy facet, fork point ----
+{
+  const s = emptyRepo({ 'x.js': '0\n', 'y.js': '0\n', 'w.js': '0\n' });
+  git(s.dir, ['checkout', '-q', '-b', 'side']);
+  const side = commit(s.dir, { 'side.js': 's\n' }, 'side only');
+  git(s.dir, ['checkout', '-q', 'main']);
+  const own = commit(s.dir, { 'x.js': '1\n' }, 'own', 395);
+  const tip = commit(s.dir, { 'y.js': '1\n', 'w.js': '1\n' }, 'outside', 7);
+  const make = (stamps, legacyText) => bodyOf(
+    facet('None', stamps.none, ['z.js']), facet('Unknown', stamps.unknown, ['x.js', 'y.js']), facet('Side', stamps.side, ['x.js', 'y.js']),
+    facet('Added', stamps.added, stamps.added === tip ? ['x.js', 'w.js'] : ['x.js'], 'Words.'), facet('Legacy', stamps.legacy, null, legacyText),
+  );
+  const old = { none: null, unknown: 'deadbee', side, added: s.c0, legacy: s.c0 };
+  const t = makeTracker(make(old, 'Reads `x.js`.'));
+  const before = save(JSON.stringify(run(argsOf(s, tip), t).json));
+  t.set(make({ none: tip, unknown: tip, side: tip, added: tip, legacy: tip }, 'Reads `x.js` and `y.js`.'));
+  // the text of Unknown and Side is unchanged, so theirs is a restamp
+  const lines = [...['Unknown', 'Side'].map((n) => `Codebase: ${n} restamped, no change (x.js: same)`), ...['Added', 'Legacy'].map((n) => `Codebase: ${n} patched`)];
+  const r = run(argsOf(s, tip, ['--before', before, '--comment-file', save([...lines, 'Codebase: Side moved by #7'].join('\n'))]), t).json;
+  eq('added cite and legacy facet: the change shows up at the final check', names(r.pending), ['Added', 'Legacy']);
+  eq('uncomparable stamps: reported, nothing pending because of them', r.uncompared.map((u) => `${u.name}:${u.reason}`), ['None:unstamped', 'Unknown:unknown', 'Side:not-ancestor']);
+}
+
+{
+  const s = emptyRepo({ 'x.js': '0\n', 'y.js': '0\n' });
+  const fork = commit(s.dir, { 'n.js': 'n\n' }, 'fork point');
+  git(s.dir, ['checkout', '-q', '-b', 'ticket']);
+  commit(s.dir, { 'x.js': '1\n' }, 'own x', 395);
+  commit(s.dir, { 'y.js': '1\n' }, 'own y', 395);
+  const t = makeTracker(bodyOf(facet('Alpha', fork, ['x.js', 'y.js'])));
+  const before = save(JSON.stringify(run(argsOf(s, fork), t).json));
+  const pendingOf = (line) => names(run(argsOf(s, fork, ['--before', before, '--comment-file', save(line + '\n')]), t).json.pending);
+  eq('fork point, stamp not moving: one reason of two is pending', pendingOf('Codebase: Alpha restamped, no change (x.js: same)'), ['Alpha']);
+  eq('fork point, stamp not moving: both clear', pendingOf('Codebase: Alpha restamped, no change (x.js: same; y.js: same)'), []);
+}
+
+// --- the line grammar, at the check -------------------------------------------------------
+{
+  const spaced = 'dir/my notes (v2).md';
+  const s = emptyRepo({ 'x.js': '0\n', [spaced]: '0\n' });
+  const tip = commit(s.dir, { 'x.js': '1\n', [spaced]: '1\n' }, 'own', 395);
+  const t = makeTracker(bodyOf(facet('Alpha', tip, ['x.js', 'dir'])));
+  const pendingOf = (rest) => names(run(argsOf(s, tip, ['--comment-file', save(`Codebase: Alpha ${rest}\n`)]), t).json.pending);
+  const full = `(${spaced}: a: b, c; d (e) f); x.js: same)`;
+  for (const rest of [`restamped, no change ${full}`, `patched ${full}`, 'patched', 'restamped, no change (x.js: one reason)']) {
+    eq(`grammar: accepted: ${rest}`, pendingOf(rest), []);
+  }
+  for (const rest of ['restamped, no change (nope.js: x)', 'restamped, no change (x.js: )', 'patched (x.js: a; x.js: b)', 'patched ()', 'patched (x.js: a', 'restamped, no change']) {
+    eq(`grammar: refused: ${rest}`, pendingOf(rest), ['Alpha']);
+  }
+}
+
 // --- select: the facets citing files the change will touch -----------------------------
 const sel = (extra) => ['select', '--repo', S.dir, '--issue', '5', '--gh-repo', 'o/r', ...extra];
 {
@@ -562,26 +716,6 @@ if (!signingKit) {
   eq('record: a failed write keeps the result', rest, clean);
   ok('record: a failed write adds a warnings entry', warnings.length === 1 && /facet-check\.json/.test(warnings[0]));
 }
-
-// --- #460: fixtures of the reason rule --------------------------------------------------
-function emptyRepo(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-facet-touch-test-'));
-  tmpDirs.push(dir);
-  git(dir, ['init', '-q', '-b', 'main']);
-  return { dir, c0: commit(dir, files, 'base') };
-}
-// A merge of a side branch holding `side` files into main after `main` files; `extra` is
-// written into the merge commit itself (a change neither parent made).
-function mergeSide(dir, branch, { side, main, extra = {}, refs }) {
-  git(dir, ['checkout', '-q', '-b', branch]);
-  commit(dir, side, `side ${branch}`, 7);
-  git(dir, ['checkout', '-q', 'main']);
-  commit(dir, main, `main ${branch}`);
-  git(dir, ['merge', '-q', '--no-ff', '--no-commit', branch]);
-  return commit(dir, extra, `merge ${branch}`, refs);
-}
-const argsOf = (s, floor, extra = []) => ['check', '--repo', s.dir, '--ticket', '395', '--issue', '5', '--floor', floor, ...extra];
-const reasonsOf = (json, name) => (json.reasons || []).find((r) => r.name === name);
 
 // --- check: own and outside changes are told apart by commit ----------------------------
 {

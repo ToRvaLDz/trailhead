@@ -4,11 +4,20 @@
 // ticket touched, and has each been patched or reasonably restamped.
 //
 //   check   --repo <dir> --ticket <n> --issue <codebase n> --floor <sha>
-//           [--gh-repo <owner/name>] [--before <file>] [--comment-file <file>]
+//           [--gh-repo <owner/name>] [--before <file>] [--comment-file <file>]...
 //   restamp --repo <dir> --ticket <n> --issue <codebase n> --facet <name> --stamp <sha>
 //           --reason "<file>: <why>" [--reason ...] [--gh-repo <owner/name>]
 //   select  --repo <dir> --issue <codebase n> [--file <path>]... [--text-file <file>]
 //           [--gh-repo <owner/name>]       (read-only: the Plan step's by-file facet filter)
+//
+// Before a facet's stamp moves, every cited file changed since the old one needs a reason: on a
+// patch those of commits outside the ticket, on a restamp all of them. The first `check`
+// saves a `baseline` of every facet and forecasts the files (`reasons`); the final one,
+// with --before and --comment-file, judges these lines of the resolution comment:
+//   Codebase: <facet> patched [(<file>: <why>; <file>: <why>)]
+//   Codebase: <facet> restamped, no change (<file>: <why>; <file>: <why>)
+//   Codebase: <facet> moved by #<n> | <owner>/<name>#<n>    (another ticket moved the stamp)
+// A later --comment-file (a supplemental comment) replaces an earlier one's line.
 //
 // Every successful `check` (and only `check`) is recorded in the gitignored
 // .trailhead/facet-check.json of the main checkout, one entry per ticket: its commit set,
@@ -300,37 +309,110 @@ function restampLine(name, reasons, { paths, changed, touched }) {
 }
 
 // --- comment lines ----------------------------------------------------------------------
-// The single `Codebase:` line of a facet in the comment, as { kind } or { problem }.
-function lineFor(lines, name, allowedFiles) {
+const OWN_RE = /^(?:(patched)(?: \((.*)\))?|(restamped), no change \((.*)\))$/;
+const MOVED_BY_RE = /^moved by (?:([^\s/#]+\/[^\s/#]+))?#(\d+)$/;
+const isOwnLine = (rest) => rest === 'patched' || rest.startsWith('patched ') || rest.startsWith('restamped');
+const isMovedLine = (rest) => rest.startsWith('moved by ');
+
+// What follows `Codebase: <name> ` on the lines of one kind: those of the latest comment file
+// that has any, so a supplemental comment replaces a posted line.
+function latestLines(comments, name, isKind) {
   const prefix = `Codebase: ${name} `;
-  const mine = lines.filter((l) => l === `${prefix}patched` || l.startsWith(`${prefix}restamped`));
-  if (mine.length === 0) return { problem: 'no `Codebase:` line' };
-  if (mine.length > 1) return { problem: 'more than one `Codebase:` line' };
-  if (mine[0] === `${prefix}patched`) return { kind: 'patched' };
-  const m = /^restamped, no change \(([^:]+): (.*)\)$/.exec(mine[0].slice(prefix.length));
-  if (!m || m[2].trim() === '') return { problem: 'malformed restamped line, expected `restamped, no change (<file>: <why>)` with a reason' };
-  if (!allowedFiles.includes(m[1].trim())) return { problem: `restamped file ${m[1].trim()} is not a touched file this facet cites` };
-  return { kind: 'restamped' };
+  const found = comments.map((lines) => lines.filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length)).filter(isKind));
+  return found.filter((list) => list.length).pop() || [];
 }
 
-// The disposition a change proves, or null when there is no snapshot to compare with.
-function requiredKind(live, before, hasBefore) {
+// A facet's own line as { kind, entries }, or { problem }.
+function parseOwnLine(rest, known) {
+  const m = OWN_RE.exec(rest);
+  if (!m) return { problem: 'malformed line, expected `patched`, `patched (<file>: <why>; ...)` or `restamped, no change (<file>: <why>; ...)` with a reason' };
+  if (m[1] && m[2] === undefined) return { kind: 'patched', entries: [] };
+  const { entries, problem } = parseEntries(m[1] ? m[2] : m[4], known);
+  return problem ? { problem } : { kind: m[1] || m[3], entries };
+}
+
+// Why the `moved by` lines are not acceptable, or null. A bare number is this ticket's own
+// when it matches: asking too much is safer than letting a ticket excuse itself.
+function movedProblem(lines, o) {
+  if (!lines.length) return null;
+  if (lines.length > 1) return 'more than one `moved by` line';
+  const m = MOVED_BY_RE.exec(lines[0]);
+  if (!m) return 'malformed line, expected `moved by #<n>` or `moved by <owner>/<name>#<n>`';
+  const here = !m[1] || !o.ghRepo || m[1].toLowerCase() === o.ghRepo.toLowerCase();
+  return here && Number(m[2]) === o.ticket ? '`moved by` names this ticket: give the facet its own line' : null;
+}
+
+// --- verdict ----------------------------------------------------------------------------
+// The disposition a change proves, or null when there is no baseline to compare with.
+function requiredKind({ hasBefore, base, live }) {
   if (!hasBefore) return null;
-  if (!live || !before) return 'patched';
-  return live.textHash !== before.textHash ? 'patched' : 'restamped';
+  if (!live || !base) return 'patched';
+  return live.textHash !== base.textHash ? 'patched' : 'restamped';
 }
 
-function judge(name, live, before, commentLines, hasBefore) {
-  const problems = [];
-  const lineProblems = [];
-  if (live && !live.covered) problems.push('stamp does not cover the floor');
-  const required = requiredKind(live, before, hasBefore);
-  if (commentLines) {
-    const r = lineFor(commentLines, name, live ? live.cites : []);
-    const bad = r.problem || (required && r.kind !== required ? `needs a ${required} line for this change, got ${r.kind}` : null);
-    if (bad) { problems.push(bad); lineProblems.push({ facet: name, problem: bad }); }
+// The files a facet's line owes a reason: the changes from its old stamp to the new one (to
+// itself when it did not move, which leaves the ticket's unmerged commits), or up to the
+// floor for a facet that is gone.
+function owedBy(ctx, { base, live, paths }) {
+  const none = { onPatch: [], onRestamp: [] };
+  if (!base) return none;
+  const to = live ? live.stamp && resolveCommit(ctx.repo, live.stamp) : targetOf(ctx, base.stamp, null);
+  if (!to) return none;
+  const { onPatch = [], onRestamp = [] } = changedSince(ctx, base.stamp, to, paths);
+  return { onPatch, onRestamp };
+}
+
+// Why the facet's own line does not clear it, or null. `shared`: another ticket moved it
+// too, and may have changed the text, so either kind is accepted.
+function ownProblem(ctx, view, lines, shared) {
+  if (!lines.length) {
+    return view.flagged ? 'no `Codebase:` line' : 'its stamp moved or it is gone: no `Codebase:` line of this ticket and no `moved by #<n>` naming the ticket that did it';
   }
-  return { problems, lineProblems };
+  if (lines.length > 1) return 'more than one `Codebase:` line';
+  const owed = owedBy(ctx, view);
+  const changed = union(owed.onRestamp, touchedCites(view.paths, ctx.touched));
+  const { kind, entries, problem } = parseOwnLine(lines[0], union(view.paths, changed));
+  if (problem) return problem;
+  const required = requiredKind(view);
+  if (required && kind !== required && !(shared && view.live)) return `needs a ${required} line for this change, got ${kind}`;
+  const given = entries.map((e) => e.file);
+  // with nothing changed or touched (a stamp moved for no change) a cited file has to do
+  const proof = changed.length ? changed : view.paths;
+  if (kind === 'restamped' && !given.some((f) => proof.includes(f))) return 'the restamped line names no changed or touched file this facet cites';
+  const missing = (kind === 'patched' ? owed.onPatch : owed.onRestamp).filter((f) => !given.includes(f));
+  return missing.length ? `no reason for ${missing.join(', ')}` : null;
+}
+
+// Whether the facet's new stamp is another commit than its old one.
+function hasMoved(repo, base, live) {
+  if (!base || !live || !base.stamp || !live.stamp) return false;
+  const [from, to] = [base.stamp, live.stamp].map((sha) => resolveCommit(repo, sha));
+  return Boolean(from && to && from !== to);
+}
+
+// Whether the facet, or for a gone one its old stamp, covers the floor.
+function coversFloor(ctx, { base, live }) {
+  if (live) return live.covered;
+  const stamp = base.stamp && resolveCommit(ctx.repo, base.stamp);
+  return Boolean(stamp) && isAncestor(ctx.repo, ctx.floor, stamp);
+}
+
+// Without a comment only the coverage of a flagged facet is judged.
+function judge(ctx, o, view, comments) {
+  const { name, live, flagged } = view;
+  const uncovered = live && !live.covered ? ['stamp does not cover the floor'] : [];
+  const clear = { problems: [], lineProblems: [] };
+  if (!comments) return { problems: flagged ? uncovered : [], lineProblems: [] };
+  if (!flagged && !hasMoved(ctx.repo, view.base, live) && (live || coversFloor(ctx, view))) return clear;
+  const own = latestLines(comments, name, isOwnLine);
+  const moved = latestLines(comments, name, isMovedLine);
+  const otherProblem = movedProblem(moved, o);
+  if (!flagged && !own.length && moved.length && !otherProblem) return clear;
+  const bad = otherProblem || ownProblem(ctx, view, own, moved.length > 0);
+  return {
+    problems: bad ? [...uncovered, bad] : uncovered,
+    lineProblems: bad ? [{ facet: name, problem: bad }] : [],
+  };
 }
 
 // --- check -------------------------------------------------------------------------------
@@ -371,20 +453,31 @@ function check(o, io) {
   const flagged = infos.filter((i) => !i.uncheckable && i.cites.length);
   const uncheckable = infos.filter((i) => i.uncheckable).map((i) => ({ name: i.name, reason: i.uncheckable }));
   const before = o.before ? readSnapshot(o.before, o.ticket, o.issue) : null;
-  const commentLines = o.commentFile ? readLines(o.commentFile) : null;
+  const comments = o.commentFiles.length ? o.commentFiles.map(readLines) : null;
   const liveBy = new Map(infos.map((i) => [i.name, i]));
-  const beforeBy = new Map((before || []).map((b) => [b.name, b]));
-  const judged = union(flaggedBefore(ctx, before || []).map((b) => b.name), flagged.map((f) => f.name));
+  const baseBy = new Map((before || []).map((b) => [b.name, b]));
+  const flaggedNames = union(flaggedBefore(ctx, before || []).map((b) => b.name), flagged.map((f) => f.name));
+  const viewOf = (name) => {
+    const base = baseBy.get(name) || null;
+    const live = liveBy.get(name) || null;
+    const now = facets.find((f) => f.name === name);
+    const paths = union(base ? base.citedPaths : [], now ? citedPaths(now) : []);
+    return { name, base, live, paths, hasBefore: before !== null, flagged: flaggedNames.includes(name) };
+  };
   const pending = [];
   const lineProblems = [];
-  for (const name of judged) {
-    const j = judge(name, liveBy.get(name) || null, beforeBy.get(name) || null, commentLines, before !== null);
+  for (const name of union(flaggedNames, [...baseBy.keys()])) {
+    const j = judge(ctx, o, viewOf(name), comments);
     if (j.problems.length) pending.push({ name, problems: j.problems });
     lineProblems.push(...j.lineProblems);
   }
   const baseline = before || baselineOf(facets);
-  const { reasons, uncompared } = forecast(ctx, baseline, facets, judged);
+  const { reasons, uncompared } = forecast(ctx, baseline, facets, flaggedNames);
+  const unchecked = comments && !before
+    ? { warnings: ['no --before: the lines were judged, but the changes since the old stamps were not checked'] }
+    : {};
   return {
+    ...unchecked,
     status: 'ok', ticket: o.ticket, issue: o.issue, floor: ctx.floor, commits: ctx.commits, touched: ctx.touched,
     flagged: flagged.map(({ name, stamp, covered, cites, textHash: h }) => ({ name, stamp, covered, cites, textHash: h })),
     baseline, reasons, uncheckable, uncompared, pending, lineProblems, audit: auditOf(uncheckable, uncompared), bodyHash: sha256(read.body),
@@ -523,17 +616,17 @@ function select(o, io) {
 
 // --- CLI -----------------------------------------------------------------------------------
 const FLAGS = {
-  check: { '--repo': 'repo', '--ticket': 'ticket', '--issue': 'issue', '--gh-repo': 'ghRepo', '--floor': 'floor', '--before': 'before', '--comment-file': 'commentFile' },
+  check: { '--repo': 'repo', '--ticket': 'ticket', '--issue': 'issue', '--gh-repo': 'ghRepo', '--floor': 'floor', '--before': 'before', '--comment-file': 'commentFiles' },
   select: { '--repo': 'repo', '--issue': 'issue', '--gh-repo': 'ghRepo', '--file': 'files', '--text-file': 'textFile' },
   restamp: { '--repo': 'repo', '--ticket': 'ticket', '--issue': 'issue', '--gh-repo': 'ghRepo', '--facet': 'facet', '--stamp': 'stamp', '--reason': 'reasons' },
 };
 const REQUIRED = { check: ['ticket', 'issue', 'floor'], restamp: ['ticket', 'issue', 'facet', 'stamp'], select: ['issue'] };
-const REPEATABLE = new Set(['files', 'reasons']);
+const REPEATABLE = new Set(['files', 'reasons', 'commentFiles']);
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (!FLAGS[command]) throw new Fail('usage: trailhead-facet-touch.js <check|restamp|select> --repo <dir> --ticket <n> --issue <n> ...');
-  const o = { command, repo: '.', files: [], reasons: [] };
+  const o = { command, repo: '.', files: [], reasons: [], commentFiles: [] };
   for (let i = 0; i < rest.length; i++) {
     const key = FLAGS[command][rest[i]];
     if (!key) throw new Fail(`usage: unknown argument: ${rest[i]}`);
@@ -561,7 +654,7 @@ function main(argv, { gh, stdout, guard, tmpdir, firstEditDelta2, cwd } = {}) {
     if (o.command === 'check') {
       const result = check(o, io);
       const warning = recordCheck(o, result);
-      emit(warning ? { ...result, warnings: [warning] } : result);
+      emit(warning ? { ...result, warnings: [...(result.warnings || []), warning] } : result);
       return 0;
     }
     if (o.command === 'select') { emit(select(o, io)); return 0; }
