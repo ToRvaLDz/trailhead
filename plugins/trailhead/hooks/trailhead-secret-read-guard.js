@@ -162,6 +162,13 @@
 // The launcher-string and stdin-script checks are deliberately not peeled through wrappers (`sudo watch
 // '..'`, `timeout 5 parallel ..`, a shell fed by a pipe behind `sudo`): an accepted limit (#226 stop criterion).
 //
+// #455: a secret named without its literal name is blocked as unmodelled, never emulated
+// (lib/indirect-secret-names.js). glob-secret-name: an operand whose last segment starts with
+// `.env` / `.secrets`, goes on with an unquoted glob or brace group and can name a secret file
+// (not for `ls` / `find` operands). variable-secret-name: an operand that is exactly `$NAME` /
+// `${NAME}` of a name assigned such a value anywhere in the command. No value substitution,
+// chaining or ordering.
+//
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
 // trailhead-search-guard.js's job) — it only asks "does any token here
@@ -306,12 +313,76 @@ const EXPANSION_UNMODELLED = (sample) => ({
   sample,
 });
 
-// Turn a walk's hit into an unmodelled one when it came from an expansion: the plain checks
-// (secret path, upload operand) failed on it, only the reduced word is a secret name.
-function tagExpansionHit(hit, bin) {
+// --- #455: secrets named by a pattern or a variable (lib/indirect-secret-names.js) --------
+
+let indirectLib; // loaded on first use: a missing or broken lib only switches these two checks off
+function loadIndirectLib() {
+  if (indirectLib === undefined) {
+    try {
+      indirectLib = require('./lib/indirect-secret-names.js');
+    } catch {
+      indirectLib = null;
+    }
+  }
+  return indirectLib;
+}
+
+const NO_NAMES = new Set();
+const INDIRECT_SHAPES = {
+  glob: {
+    id: 'glob-secret-name',
+    label: 'a glob or brace pattern that can name a secret file',
+    hint: 'name each file plainly (a secret file cannot be read by the agent)',
+  },
+  variable: {
+    id: 'variable-secret-name',
+    label: 'a variable assigned a secret file name and used as a file operand',
+    hint: 'write the file name plainly in place of the variable (a secret file cannot be read by the agent)',
+  },
+};
+
+// { kind, sample } when `word`, an operand of `bin`, names a secret file indirectly, else null.
+// `names` = the variables assigned a secret-looking value; `glob` false for `ls` / `find`.
+function indirectName(word, bin, names, glob) {
+  const markers = [UPLOAD_AT_RE, UPLOAD_NAME_EQ_RE, ...(NAME_AT_VERBS.has(bin) ? [UPLOAD_NAME_AT_RE] : [])];
+  try {
+    return loadIndirectLib()?.indirectSecretName(word, { names, markers, glob, isSecretName: isSecretBasename }) || null;
+  } catch {
+    return null;
+  }
+}
+
+function indirectHit(word, bin, names, glob) {
+  const found = indirectName(word, bin, names, glob);
+  return found && { path: found.sample, unmodelled: { ...INDIRECT_SHAPES[found.kind], sample: found.sample } };
+}
+
+// The indices of a statement's words that are operands of `ls` / `find`.
+function listingIndices(words) {
+  try {
+    return loadIndirectLib()?.listingOperands(words) || NO_SKIP;
+  } catch {
+    return NO_SKIP;
+  }
+}
+
+// Adds the names this statement assigns a secret-looking value to `found`.
+function collectAssignments(words, found) {
+  try {
+    const deps = { isSecretName: isSecretBasename, isSecretPath: isSecretPathArg };
+    for (const name of loadIndirectLib()?.secretAssignments(words, deps) || []) found.add(name);
+  } catch {
+    // only the variable check is lost
+  }
+}
+
+// Turn a walk's hit into an unmodelled one when the plain checks (secret path, upload operand)
+// failed on it: an expansion reduces it to a secret name, or it names one indirectly.
+function tagExpansionHit(hit, bin, names = NO_NAMES) {
   if (!hit || typeof hit === 'object') return hit;
   if (isSecretPathArg(hit) || isSecretUpload(hit, bin)) return hit;
-  return { path: hit, unmodelled: EXPANSION_UNMODELLED(hit) };
+  const indirect = !expansionSecret(hit) && indirectHit(hit, bin, names, true);
+  return indirect || { path: hit, unmodelled: EXPANSION_UNMODELLED(hit) };
 }
 
 // --- Bash leg: quote-aware, statement-based scan -----------------------------
@@ -545,12 +616,13 @@ function splitInputRedirects(token) {
 }
 
 // #454: the secret target of any input redirect of the statement, whatever the verb.
-function redirectReadHit(words, ex) {
+function redirectReadHit(words, ex, bin, names) {
   for (let i = 0; i < words.length; i++) {
     const redir = parseInputRedirect(stripTrailingPunct(words[i]));
     if (!redir) continue;
     const target = redir.target || stripTrailingPunct(words[i + 1] || '');
-    if (target && ((isSecretPathArg(target) && !exemptAllows(ex, target, true)) || expansionSecret(target))) return target;
+    if (!target) continue;
+    if ((isSecretPathArg(target) && !exemptAllows(ex, target, true)) || expansionSecret(target) || indirectName(target, bin, names, true)) return target;
   }
   return null;
 }
@@ -569,9 +641,10 @@ function jqShortCluster(t, st) {
 }
 
 // Walks jq's arguments (verb excluded). Returns the secret token, null, or JQ_FALLBACK.
-function scanJqArgs(args, ex) {
+function scanJqArgs(args, ex, names) {
   const st = { fromFile: false, programSeen: false, strings: false, optsEnded: false };
-  const secret = (t) => (isSecretPathArg(t) && !exemptAllows(ex, t, false)) || expansionSecret(t);
+  const indirect = (t) => !!indirectName(t, 'jq', names, true);
+  const secret = (t) => (isSecretPathArg(t) && !exemptAllows(ex, t, false)) || expansionSecret(t) || indirect(t);
   for (let i = 0; i < args.length; i++) {
     const t = stripTrailingPunct(args[i]);
     if (!t) continue;
@@ -587,7 +660,7 @@ function scanJqArgs(args, ex) {
       const glued = JQ_OUT_SEP_RE.test(t) ? '' : t.replace(/^(?:\d*|&)>>?\|?/, '');
       const target = glued || stripTrailingPunct(args[i + 1] || '');
       if (!glued) i++;
-      if (target && isSecretPathArg(target)) return target; // `jq . > .env` stays blocked
+      if (target && (isSecretPathArg(target) || indirect(target))) return target; // `jq . > .env` stays blocked
       continue;
     }
     if (/^\d*</.test(t)) return JQ_FALLBACK; // other input forms (`0<file`): generic walk
@@ -629,13 +702,15 @@ function scanJqArgs(args, ex) {
 // (`--file=.env`, `-f .env`, glued `-f.env`); `<` targets are redirectReadHit's. Returns the offending token or null. `exemptFlags` (#180)
 // names flags whose value must be skipped entirely rather than scanned, in
 // both the `--flag=value` and spaced `--flag value` forms.
-function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
+function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin, vars) {
+  const { names, listed } = vars; // #455: `listed` = operands of `ls` / `find`, exempt from the glob rule
   const exempt = exemptFlags || NO_EXEMPT_FLAGS;
   const skip = skipIndices || NO_SKIP;
   for (let i = 0; i < tokens.length; i++) {
     if (skip.has(i)) continue; // posizione nome-soltanto: mai letta
     const t = stripTrailingPunct(tokens[i]);
     if (!t) continue;
+    const indirect = (word) => indirectHit(word, bin, names, !listed.has(i));
 
     // `<` redirect: glued (`<.secrets`) or separate-token (`< .secrets`),
     // also fd-prefixed or read-write (`3<.secrets`, `<>.secrets`, #377).
@@ -658,6 +733,8 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
         const val = t.slice(eq + 1);
         if (isSecretPathArg(val) && !exemptAllows(ex, val, false)) return val;
         if (isSecretUpload(val, bin) || expansionSecret(val)) return val; // #435: `--data=@.env`, `--file=${x:-.env}`
+        const hit = indirect(val);
+        if (hit) return hit;
         continue;
       }
       // #180: exempt flag's separate-token value is skipped entirely, not
@@ -681,10 +758,14 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
           const glued = t.slice(2);
           if (isSecretPathArg(glued) && !exemptAllows(ex, glued, false)) return glued;
           if (expansionSecret(glued)) return glued; // #435
+          const hit = indirect(glued);
+          if (hit) return hit;
         } else {
           // #435: glued upload operand (`-d@.env`; a glued `-Ff=@.env` has an `=` and is read above)
           const file = uploadFile(t.slice(2), false);
           if (file && isSecretPathArg(file)) return t.slice(2);
+          const hit = file && indirect(t.slice(2));
+          if (hit) return hit;
         }
       }
       continue; // some other flag: not itself a file operand
@@ -693,6 +774,8 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
     // Plain positional (file operand or search pattern token).
     if (isSecretPathArg(t) && !exemptAllows(ex, t, false)) return t;
     if (isSecretUpload(t, bin) || expansionSecret(t)) return t; // #435: upload operand, expansion
+    const hit = indirect(t);
+    if (hit) return hit;
   }
   return null;
 }
@@ -1140,14 +1223,18 @@ function launcherCommandString(tokens) {
 // awk through the shared pattern-skipping walk (finding #4), and falls back
 // to the plain per-token walk for everything else (cat, head, redirects,
 // etc.).
-function scanStatementForSecretPath(stmt, ctx, silent) {
+// `opts` = { silent, names, found }: the #454 switch, the variables assigned a secret-looking
+// value, and (first pass only) the set that collects them.
+function scanStatementForSecretPath(stmt, ctx, opts) {
   const tokens = tokenize(stmt);
   if (!tokens.length) return null;
 
   const words = tokens.flatMap(splitInputRedirects); // #454
+  const { silent, names, found } = opts;
+  if (found) collectAssignments(words, found); // #455
   const nested = extractNestedCommand(words);
   if (nested) {
-    const hit = scanBashForSecretPath(nested, null, silent);
+    const hit = scanBashForSecretPath(nested, null, opts);
     if (hit) return hit;
     // fall through: also scan the wrapper statement's own tokens (e.g. a
     // stray `-f .env` on the wrapper itself) for defence in depth.
@@ -1156,14 +1243,14 @@ function scanStatementForSecretPath(stmt, ctx, silent) {
   // #435: `env -S 'cat .env'`: the payload is scanned as a statement of its own.
   const split = envSplitStatement(tokens);
   if (split) {
-    const hit = scanStatementForSecretPath(split, null, silent);
+    const hit = scanStatementForSecretPath(split, null, opts);
     if (hit) return hit;
   }
 
   // #273: a command carried in a git config value (`-c core.pager="cat .env"`).
   const git = extractGitConfigCommands(tokens);
   for (const text of git.commands) {
-    const hit = scanBashForSecretPath(text, null, silent);
+    const hit = scanBashForSecretPath(text, null, opts);
     if (hit) return hit;
   }
   if (git.unresolved.length) {
@@ -1178,21 +1265,23 @@ function scanStatementForSecretPath(stmt, ctx, silent) {
   const verb = basename(unquoteWord(words[Math.min(skipEnvPrefix(words), words.length - 1)]));
   // #376: l'esenzione vale solo al livello alto e prima di ogni cd (ctx assente nei contesti annidati).
   const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
-  const redirected = redirectReadHit(words, ex); // #454: before the verb walks
-  if (redirected) return tagExpansionHit(redirected, verb);
+  const redirected = redirectReadHit(words, ex, verb, names); // #454: before the verb walks
+  if (redirected) return tagExpansionHit(redirected, verb, names);
   if (SEARCH_VERBS.has(bin)) {
-    return tagExpansionHit(scanArgsSkippingPattern(words.slice(1), SEARCH_VERB_CONFIG[bin], (t) => isSecretPathArg(t) || expansionSecret(t)), verb);
+    const matches = (t) => isSecretPathArg(t) || expansionSecret(t) || !!indirectName(t, verb, names, true);
+    return tagExpansionHit(scanArgsSkippingPattern(words.slice(1), SEARCH_VERB_CONFIG[bin], matches), verb, names);
   }
   // #381: jq has its own walk; an unknown form falls back to the generic walk below.
   if (bin === 'jq') {
-    const jqHit = scanJqArgs(words.slice(1), ex);
-    if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, verb);
+    const jqHit = scanJqArgs(words.slice(1), ex, names);
+    if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, verb, names);
   }
   // #180: docker/podman (incl. `docker compose` as a subcommand, and the
   // standalone docker-compose/podman-compose binaries) get --env-file's value
   // exempted; every other verb keeps today's behaviour unchanged.
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
-  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, statementSkipIndices(bin, words, silent), ex, verb), verb);
+  const vars = { names, listed: listingIndices(words) };
+  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, statementSkipIndices(bin, words, silent), ex, verb, vars), verb, names);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
@@ -1338,7 +1427,7 @@ function stdinScriptHit(pipe) {
 // an option value, or a `<` redirect target. Returns the offending token
 // (quotes/punctuation not necessarily stripped) or null. Best-effort: not a
 // full shell parser.
-function scanBashForSecretPath(cmd, ctx, silent) {
+function scanBashForSecretPath(cmd, ctx, opts) {
   const work = [{ text: String(cmd), depth: 0 }];
   let bytes = 0;
   for (let w = 0; w < work.length; w++) {
@@ -1368,7 +1457,7 @@ function scanBashForSecretPath(cmd, ctx, silent) {
     for (const entry of entries) {
       // #376: solo il testo di primo livello (w === 0) puo' essere esentato; un cd lo spegne
       if (ctx && CD_RE.test(entry.text)) ctx.cdSeen = true;
-      const hit = scanStatementForSecretPath(entry.text, w === 0 ? ctx : null, silent);
+      const hit = scanStatementForSecretPath(entry.text, w === 0 ? ctx : null, opts);
       if (hit) return hit;
       const docs = bodies.slice(next, next + countHeredocs(entry));
       next += docs.length;
@@ -1403,6 +1492,14 @@ function scanBashForSecretPath(cmd, ctx, silent) {
     }
   }
   return null;
+}
+
+// #455: a second pass only when the first one found a variable assigned a secret-looking
+// value: assignments carry across statements and nested texts, whatever their order.
+function scanCommand(cmd, ex, silent) {
+  const found = new Set();
+  const scan = (names, collect) => scanBashForSecretPath(cmd, ex && { ...ex }, { silent, names, found: collect });
+  return scan(NO_NAMES, found) || (found.size ? scan(found, null) : null);
 }
 
 // --- unmodelled constructs (#227) ----------------------------------------------
@@ -1454,7 +1551,7 @@ function detectSecretRead(toolName, toolInput, ctx) {
   if (toolName === 'Bash') {
     const cmd = input.command || '';
     const single = !MULTI_STATEMENT_RE.test(cmd);
-    const hit = scanBashForSecretPath(cmd, single ? ex : null, silentVerbsAllowed(cmd));
+    const hit = scanCommand(cmd, single ? ex : null, silentVerbsAllowed(cmd));
     if (hit) return typeof hit === 'object' ? hit : { path: hit }; // object: an unmodelled hit (#273)
     const um = unmodelledSecretPiece(cmd); // a final gate: the precise scan keeps priority
     return um ? { path: um.piece, unmodelled: um.hit } : null;

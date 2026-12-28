@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Tests for indirect-secret-names.js. Run: node indirect-secret-names.test.js
+const assert = require('assert');
+const { indirectSecretName, secretAssignments, listingOperands } = require('./indirect-secret-names.js');
+
+let passed = 0;
+const ok = (name, cond) => { assert.ok(cond, name); passed++; };
+
+// Stand-in for the guard's rule: `.env`, `.secrets`, `.env.<x>` unless it ends as a template.
+const isSecretName = (name) =>
+  /^\.(env|secrets)$/i.test(name) || (/^\.env\..+$/i.test(name) && !/\.(example|sample|template|dist)$/i.test(name));
+const isSecretPath = (word) => isSecretName(word.replace(/["']/g, '').split('/').pop());
+const judge = (word, extra = {}) =>
+  indirectSecretName(word, { names: new Set(['f']), markers: [/^@(.+)$/s], glob: true, isSecretName, ...extra });
+const kind = (word, extra) => judge(word, extra)?.kind;
+
+// --- patterns ---
+for (const word of [
+  '.env*', 'app/.env*', '.ENV*', '.env??', '.env[.]local', '.env.[a-z]', '.env{,.local}', '.env.{local,example}',
+  '.env.{1..3}', '.env*example', '.env.example*', '.secrets*', '.secrets{,.bak}', '.env{,{.a,.b}}', '"app"/.env*',
+  '".env"*', 'host:.env*', '@.env*', '.env{,.x}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', '{app,lib}/.env*',
+]) ok(`pattern ${word}`, kind(word) === 'glob');
+
+for (const word of [
+  '.env', '.env.local', '".env*"', "'.env*'", '.env\\*', '"@.env*"', '.env.{example,sample}', '.env*.example',
+  '.env.*.sample', '.env?', '.environment*', '.envrc*', '.secrets.*', '.env[', '.env{}', '.env$?', '.env${x}',
+  '.e*', '.*', '*', '{.env,x}', '.env.example{,}', '.env*/config',
+]) ok(`no pattern ${word}`, !judge(word));
+
+ok('cut brace is restored in the sample', judge('.env{,.local').sample === '.env{,.local}');
+ok('glob off skips the pattern rule', !judge('.env*', { glob: false }));
+
+// --- variables ---
+for (const word of ['$f', '"$f"', '${f}', '${f', 'dir/$f', '"$d/${f}"', '@$f', '"@$f"', 'host:$f']) {
+  ok(`variable ${word}`, kind(word) === 'variable' && kind(word, { glob: false }) === 'variable');
+}
+for (const word of ["'$f'", '\\$f', '$g', '"$f.local"', '"$f".example', '${f:-x}', '${f[0]}', 'add $f to it', '"see $f"']) {
+  ok(`no variable ${word}`, !judge(word));
+}
+ok('cut variable is restored in the sample', judge('${f').sample === '${f}');
+
+// --- assignments ---
+const assigned = (line) => secretAssignments(line.split(' '), { isSecretName, isSecretPath }).join();
+for (const line of [
+  'f=.env', 'f="app/.env"', 'f=.env*', 'f=".env*"', 'f=.env{,.local}', 'f+=.env', '(f=.env)', 'export f=.env',
+  'local -r f=.env', 'declare f=.env', 'readonly f=.env', 'typeset -x f=.env', 'then f=.env', '{ f=.env', 'a=1 f=.env',
+  '*) f=.env', 'export A=1 f=.env',
+]) ok(`assigns ${line}`, assigned(line) === 'f');
+for (const line of ['f=.env.example', 'f=README.md', 'f=$g', 'echo f=.env', 'f=${1:-.env}', 'make ENV_FILE=.env']) {
+  ok(`no assignment ${line}`, assigned(line) === '');
+}
+
+// --- ls / find operands ---
+const listed = (line) => {
+  const words = line.split(' ');
+  return [...listingOperands(words)].map((i) => words[i]).join(' ');
+};
+for (const [line, expected] of [
+  ['ls -la .env*', '-la .env*'],
+  ['/bin/ls .env*', '.env*'],
+  ['if ls .env*', '.env*'],
+  ['LC_ALL=C ls .env*', '.env*'],
+  ['(ls .env*)', '.env*)'],
+  ['x=$(ls .env*)', '.env*)'],
+  ['echo $(ls .env*) .env*', '.env*)'],
+  ['echo `ls .env*` .env*', '.env*`'],
+  ['cat $(ls -d app)/.env*', '-d'],
+  ['ls x ) cat .env*', 'x )'],
+  ['sudo ls .env*', ''],
+  ['cat ls .env*', ''],
+]) ok(`listing operands of ${line}`, listed(line) === expected);
+
+console.log(`✓ indirect-secret-names: ${passed} assertions passed`);
