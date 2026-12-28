@@ -217,7 +217,7 @@ function forecast(ctx, baseline, facets, flagged) {
     const paths = union(base.citedPaths, live ? citedPaths(live) : []);
     return { name: base.name, ...changedSince(ctx, base.stamp, targetOf(ctx, base.stamp, live && live.sha), paths) };
   });
-  const flaggedNames = new Set(flagged.map((f) => f.name));
+  const flaggedNames = new Set(flagged);
   return {
     reasons: rows.filter((r) => !r.problem && (r.onPatch.length || r.onRestamp.length))
       .map(({ name, onPatch, onRestamp }) => ({ name, flagged: flaggedNames.has(name), onPatch, onRestamp })),
@@ -269,15 +269,21 @@ function judge(name, live, before, commentLines, hasBefore) {
 }
 
 // --- check -------------------------------------------------------------------------------
-function readSnapshot(file, ticket, floor, commits) {
+// The baseline of an earlier check. It depends neither on the floor nor on the commits, so it
+// stays valid when they change: refusing it would make a new first check save the patched
+// stamps as the old ones.
+function readSnapshot(file, ticket, issue) {
   let snap;
   try { snap = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Fail(`cannot read --before ${file}: ${e.message}`); }
-  if (!snap || snap.status !== 'ok' || !Array.isArray(snap.flagged)) throw new Fail(`--before ${file} is not a check result`);
-  if (snap.ticket !== ticket || snap.floor !== floor || JSON.stringify(snap.commits) !== JSON.stringify(commits)) {
-    throw new Fail('--before was taken for another ticket, commit set or floor: run check again');
-  }
-  return snap.flagged;
+  if (!snap || snap.status !== 'ok') throw new Fail(`--before ${file} is not a check result`);
+  if (snap.ticket !== ticket || snap.issue !== issue) throw new Fail('--before was taken for another ticket or codebase issue: run check again');
+  const valid = (b) => isObject(b) && typeof b.name === 'string' && Array.isArray(b.citedPaths);
+  if (!Array.isArray(snap.baseline) || !snap.baseline.every(valid)) throw new Fail(`--before ${file} has no baseline (an older script wrote it): run check again`);
+  return snap.baseline;
 }
+
+// The baseline facets that cited a touched file then.
+const flaggedBefore = (ctx, baseline) => baseline.filter((b) => b.stamp && touchedCites(b.citedPaths, ctx.touched).length);
 
 function readLines(file) {
   try { return fs.readFileSync(file, 'utf8').split('\n').map((l) => l.replace(/\r$/, '').trimEnd()); } catch (e) { throw new Fail(`cannot read --comment-file ${file}: ${e.message}`); }
@@ -299,11 +305,11 @@ function check(o, io) {
   const infos = describeFacets(ctx, facets);
   const flagged = infos.filter((i) => !i.uncheckable && i.cites.length);
   const uncheckable = infos.filter((i) => i.uncheckable).map((i) => ({ name: i.name, reason: i.uncheckable }));
-  const before = o.before ? readSnapshot(o.before, o.ticket, ctx.floor, ctx.commits) : null;
+  const before = o.before ? readSnapshot(o.before, o.ticket, o.issue) : null;
   const commentLines = o.commentFile ? readLines(o.commentFile) : null;
   const liveBy = new Map(infos.map((i) => [i.name, i]));
   const beforeBy = new Map((before || []).map((b) => [b.name, b]));
-  const judged = [...new Set([...beforeBy.keys(), ...flagged.map((f) => f.name)])];
+  const judged = union(flaggedBefore(ctx, before || []).map((b) => b.name), flagged.map((f) => f.name));
   const pending = [];
   const lineProblems = [];
   for (const name of judged) {
@@ -311,8 +317,8 @@ function check(o, io) {
     if (j.problems.length) pending.push({ name, problems: j.problems });
     lineProblems.push(...j.lineProblems);
   }
-  const baseline = baselineOf(facets);
-  const { reasons, uncompared } = forecast(ctx, baseline, facets, flagged);
+  const baseline = before || baselineOf(facets);
+  const { reasons, uncompared } = forecast(ctx, baseline, facets, judged);
   return {
     status: 'ok', ticket: o.ticket, issue: o.issue, floor: ctx.floor, commits: ctx.commits, touched: ctx.touched,
     flagged: flagged.map(({ name, stamp, covered, cites, textHash: h }) => ({ name, stamp, covered, cites, textHash: h })),

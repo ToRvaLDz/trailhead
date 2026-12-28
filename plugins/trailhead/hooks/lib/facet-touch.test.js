@@ -312,17 +312,29 @@ const problems = (r, name) => (r.json.pending.find((p) => p.name === name) || { 
 }
 
 {
-  // A snapshot of another commit set or floor is refused.
+  // The baseline does not depend on the floor or the commits: the snapshot stays valid and
+  // the rest is judged live. Refused only when it is not this ticket's, or has no baseline.
   const t = makeTracker(bodyOf(facet('Alpha', S.c0, ['src/a.js'])));
   const before = snapshot(t);
   const otherFloor = run(base(S, ['--before', before]).map((a) => (a === S.c4 ? S.c3 : a)), t);
-  eq('before: another floor is exit 2', otherFloor.code, 2);
+  eq('before: another floor is accepted and judged on the live floor', [otherFloor.code, otherFloor.json.floor, names(otherFloor.json.pending)], [0, S.c3, ['Alpha']]);
   const stale = JSON.parse(fs.readFileSync(before, 'utf8'));
   const f = save(JSON.stringify({ ...stale, commits: [S.c1] }));
-  eq('before: another commit set is exit 2', run(base(S, ['--before', f]), t).code, 2);
-  const f2 = save(JSON.stringify({ ...stale, ticket: 1 }));
-  eq('before: another ticket is exit 2', run(base(S, ['--before', f2]), t).code, 2);
-  eq('before: a malformed snapshot is exit 2', run(base(S, ['--before', save('{nope')]), t).code, 2);
+  const otherSet = run(base(S, ['--before', f]), t);
+  eq('before: another commit set is accepted, the live commits are used', [otherSet.code, otherSet.json.commits], [0, [S.c1, S.c3]]);
+  const refused = (label, snap) => eq(`before: ${label} is exit 2`, run(base(S, ['--before', save(snap)]), t).code, 2);
+  refused('another ticket', JSON.stringify({ ...stale, ticket: 1 }));
+  refused('another codebase issue', JSON.stringify({ ...stale, issue: 6 }));
+  refused('a file with no baseline', JSON.stringify({ ...stale, baseline: undefined }));
+  refused('a broken baseline entry', JSON.stringify({ ...stale, baseline: [null] }));
+  refused('a malformed snapshot', '{nope');
+
+  // The old stamps survive the patch, also through a later JSON reused as --before.
+  t.set(bodyOf(facet('Alpha', S.c4, ['src/a.js'])));
+  const second = run(base(S, ['--before', before]), t).json;
+  eq('before: the output carries the original baseline', second.baseline, stale.baseline);
+  const third = run(base(S, ['--before', save(JSON.stringify(second))]), t).json;
+  eq('before: a later JSON reused as --before keeps it', third.baseline, stale.baseline);
 }
 
 // --- restamp ------------------------------------------------------------------------
