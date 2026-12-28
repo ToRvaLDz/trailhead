@@ -11,9 +11,12 @@
 //     `Refs:` trailer, no trailhead-facet-touch.js installed; a record that covers every
 //     such commit and has no pending facet, or has pending ones while the same command
 //     runs `trailhead-facet-touch.js check` before the close (the usual final check).
-//   - Otherwise one lookup of the ticket labels and the open `trailhead:codebase` issue:
-//     block only a `build` / `bug` ticket not superseded or out of scope, in a repo with one.
-//     A failed lookup is an advisory, never a block.
+//   - Otherwise one lookup of the ticket labels and URL and the open `trailhead:codebase`
+//     issue: block only a `build` / `bug` ticket not superseded or out of scope, in a repo
+//     with one. A failed lookup is an advisory, never a block.
+//   - The URL names the ticket's repository (with no -R, gh may default to a remote other
+//     than origin): commits and record are then judged for that one alone, because
+//     `check --gh-repo` records only the bare trailers and its own.
 // Blocks with exit 2 + {"decision":"block",...}; allows everything else. No config key.
 // Crash-safe: any internal error -> allow. Self-contained except for sibling modules and
 // the installed template. Pure functions are exported for tests and trailhead-bash-guards.js.
@@ -145,17 +148,18 @@ const labelNames = (labels) => (Array.isArray(labels) ? labels : []).map((l) => 
 // A ticket whose close needs the facet check.
 const isGated = (labels) => TICKET_LABELS.some((l) => labels.includes(l)) && !DROPPED_LABELS.some((l) => labels.includes(l));
 
-// The default lookup: { labels, codebase } or { error }.
+// The default lookup: { labels, url, codebase } or { error }.
 function ghLookup(n, repo, cwd) {
   const at = repo ? ['-R', repo] : [];
-  const view = ghJson(['issue', 'view', String(n), '--json', 'labels', ...at], cwd);
+  const view = ghJson(['issue', 'view', String(n), '--json', 'labels,url', ...at], cwd);
   if (view.error) return view;
   const labels = labelNames(view.data && view.data.labels);
-  if (!isGated(labels)) return { labels, codebase: null };
+  const url = view.data && view.data.url;
+  if (!isGated(labels)) return { labels, url, codebase: null };
   const list = ghJson(['issue', 'list', '--label', 'trailhead:codebase', '--state', 'open', '--json', 'number', ...at], cwd);
   if (list.error) return list;
   if (!Array.isArray(list.data)) return { error: 'gh returned no issue list' };
-  return { labels, codebase: list.data.length ? list.data[0].number : null };
+  return { labels, url, codebase: list.data.length ? list.data[0].number : null };
 }
 
 // --- verdict ---------------------------------------------------------------
@@ -186,10 +190,24 @@ function advisory(n, why, error) {
   };
 }
 
+// The number and repo of an issue URL, or null.
+function issueUrl(text) {
+  const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/(\d+)/.exec(String(text));
+  return m ? { n: Number(m[2]), repo: m[1] } : null;
+}
+
+// The ticket's repository as the looked-up issue URL spells it, or null without one. A
+// literal repo that differs by more than case (a renamed repository) is kept as written.
+function ticketRepo(url, named) {
+  const found = issueUrl(url);
+  if (!found) return null;
+  return named && named.toLowerCase() !== found.repo.toLowerCase() ? named : found.repo;
+}
+
 // The ticket number and URL repo of a close target, or null.
 function ticketOf(target, top) {
-  const url = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/(\d+)/.exec(target);
-  if (url) return { n: Number(url[2]), repo: url[1] };
+  const url = issueUrl(target);
+  if (url) return url;
   const num = /^#?(\d+)$/.exec(target);
   if (num) return { n: Number(num[1]), repo: null };
   if (!isVariable(target)) return null;
@@ -222,10 +240,15 @@ function closeVerdict(close, o) {
   const script = o.script === undefined ? findScript() : o.script;
   if (!script) return null;
   const touch = require(script);
-  const commits = touch.refsCommits(top, ticket.n, [...new Set(named ? [...remotes, named] : remotes)]);
-  if (!commits.length) return null;
-  const found = finding(touch.readRecords(touch.recordPath(top))[String(ticket.n)], commits, close.checked);
-  if (!found) return null;
+  // The ticket's commits and what the record says of them, for these ticket repositories.
+  const judge = (repos) => {
+    const commits = touch.refsCommits(top, ticket.n, repos);
+    const record = () => touch.readRecords(touch.recordPath(top))[String(ticket.n)];
+    return { commits, found: commits.length ? finding(record(), commits, close.checked) : null };
+  };
+  // Before the lookup the repository is a guess, so every candidate counts.
+  const broad = judge([...new Set(named ? [...remotes, named] : remotes)]);
+  if (!broad.found) return null;
 
   const lookup = o.lookup || ((n, repo) => ghLookup(n, repo, top));
   let res;
@@ -234,11 +257,15 @@ function closeVerdict(close, o) {
   } catch (e) {
     res = { error: String((e && e.message) || e).split('\n')[0] };
   }
-  if (!res || res.error) return advisory(ticket.n, found.why, (res && res.error) || 'no answer');
+  if (!res || res.error) return advisory(ticket.n, broad.found.why, (res && res.error) || 'no answer');
   if (!isGated(labelNames(res.labels)) || !res.codebase) return null;
+  // Judge for the ticket's repository alone, so the printed command clears the finding.
+  const repo = ticketRepo(res.url, named);
+  const { commits, found } = repo ? judge([repo]) : broad;
+  if (!found) return null;
   return blockVerdict({
     found, n: ticket.n, script, top, issue: res.codebase,
-    floor: commits[commits.length - 1].slice(0, 7), slug: named || remotes[0],
+    floor: commits[commits.length - 1].slice(0, 7), slug: repo || named || remotes[0],
   });
 }
 

@@ -218,7 +218,7 @@ if (process.platform !== 'win32') {
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 case "$*" in
-  "issue view 12 --json labels") echo '{"labels":[{"name":"trailhead:bug"}]}' ;;
+  "issue view 12 --json labels,url") echo '{"labels":[{"name":"trailhead:bug"}]}' ;;
   "issue list --label trailhead:codebase --state open --json number") echo '[{"number":7}]' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
@@ -239,6 +239,62 @@ esac
     ok(`${file}: an advisory exits 0 with the context`, y.status === 0 && /could not/.test(y.stderr)
       && /additionalContext/.test(y.stdout));
   }
+}
+
+// --- a fork clone: gh's default repository is upstream, not origin (#459) --------------
+if (process.platform !== 'win32') {
+  const bin = path.join(SCRATCH, 'fork-bin');
+  fs.mkdirSync(bin);
+  const bodyFile = path.join(SCRATCH, 'fork-codebase.json');
+  // Repo-sensitive: with no -R gh answers as upstream o/r; the fork me/r has no such issues.
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+case "$*" in
+  *"-R me/r"*) echo "GraphQL: Could not resolve to an issue" >&2; exit 1 ;;
+  "issue view 4 --json labels"*) echo '{"labels":[{"name":"trailhead:bug"}],"url":"https://github.com/o/r/issues/4"}' ;;
+  "issue list --label trailhead:codebase --state open --json number"*) echo '[{"number":7}]' ;;
+  "issue view 7 --json body,updatedAt -R "[oO]/[rR]) cat '${bodyFile}' ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const env = { ...ENV, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const close = (r, cmd) => spawnSync(process.execPath, [path.resolve(__dirname, 'trailhead-facet-guard.js')], {
+    input: JSON.stringify({ tool_input: { command: cmd }, cwd: r.dir }), encoding: 'utf8', env,
+  });
+  // origin = the fork me/r, upstream = o/r; one commit per trailer.
+  const mkfork = (...trailers) => {
+    const r = mkrepo(trailers[0]);
+    git(r.dir, ['remote', 'set-url', 'origin', 'git@github.com:me/r.git']);
+    git(r.dir, ['remote', 'add', 'upstream', 'https://github.com/o/r.git']);
+    trailers.slice(1).forEach((t, i) => {
+      fs.writeFileSync(path.join(r.dir, 'src/a.js'), `more ${i}\n`);
+      git(r.dir, ['commit', '-q', '-m', 'fix: touch a again', '-m', t, '--', 'src/a.js']);
+    });
+    const head = git(r.dir, ['rev-parse', 'HEAD']);
+    const body = `# Codebase\n\n## Architecture\n\n_as of ${head}_\n\nThe module.\n\nCites: \`src/a.js\`\n`;
+    fs.writeFileSync(bodyFile, JSON.stringify({ body, updatedAt: 'T1' }));
+    return { ...r, head };
+  };
+  // Blocked, then the printed command run for real, then the same close again.
+  const cycle = (r, cmd, ghRepo = 'o/r') => {
+    const first = close(r, cmd);
+    if (first.status !== 2) return `first close not held (exit ${first.status})`;
+    const printed = /^Run: (.*)$/m.exec(JSON.parse(first.stdout).reason)[1];
+    if (!printed.endsWith(` --gh-repo ${ghRepo}`)) return `printed ...${printed.slice(printed.indexOf(' --floor'))}`;
+    const run = spawnSync('sh', ['-c', printed], { encoding: 'utf8', env });
+    if (run.status !== 0) return `printed command failed: ${run.stdout.trim()}`;
+    const again = close(r, cmd);
+    return again.status === 0 && !again.stdout ? null : `still held after the check: ${again.stdout}`;
+  };
+  const failures = [];
+  const expect = (name, result) => { if (result) failures.push(`${name}: ${result}`); };
+  expect('bare trailers', cycle(mkfork('Refs: #4'), 'gh issue close 4'));
+  expect('o/r trailers', cycle(mkfork('Refs: o/r#4'), 'gh issue close 4'));
+  expect('mix with the fork\'s own #4', cycle(mkfork('Refs: o/r#4', 'Refs: me/r#4'), 'gh issue close 4'));
+  expect('literal -R with the mix', cycle(mkfork('Refs: o/r#4', 'Refs: me/r#4'), 'gh issue close 4 -R o/r'));
+  expect('-R in another case', cycle(mkfork('Refs: o/r#4'), 'gh issue close 4 -R O/R'));
+  const own = close(mkfork('Refs: me/r#4'), 'gh issue close 4');
+  expect('only the fork\'s own #4', own.status === 0 && !own.stdout ? null : `held: ${own.stdout}`);
+  ok(`fork clone:\n${failures.join('\n')}`, failures.length === 0);
 }
 
 fs.rmSync(SCRATCH, { recursive: true, force: true });
