@@ -523,7 +523,8 @@ function recordCheck(o, result) {
     const key = String(o.ticket);
     const records = readRecords(file);
     const pending = pendingAfter(o, result, records[key]);
-    const dropped = ((records[key] && records[key].pending) || []).filter((name) => !pending.includes(name));
+    const held = records[key] && records[key].pending;
+    const dropped = (Array.isArray(held) ? held : []).filter((name) => !pending.includes(name));
     const entry = { commits: result.commits, pending, checkedAt: new Date().toISOString() };
     const time = (v) => String((v && v.checkedAt) || '');
     const others = Object.entries(records)

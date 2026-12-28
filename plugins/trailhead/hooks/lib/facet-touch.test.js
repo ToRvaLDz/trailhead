@@ -716,6 +716,8 @@ if (!signingKit) {
   fs.writeFileSync(file, '{not json');
   eq('record: a corrupt file is replaced', [run(base(R), t).code, Object.keys(records())], [0, ['395']]);
 
+  fs.writeFileSync(file, JSON.stringify({ 395: { commits: [], pending: 'Alpha' } }));
+  eq('record: a malformed entry is replaced', [run(base(R), t).json.warnings, Array.isArray(records()['395'].pending)], [undefined, true]);
   fs.rmSync(file);
   run(['check', '--repo', R.dir, '--ticket', '77', '--issue', '5', '--floor', R.c4], t);
   ok('record: a failed check records nothing', !fs.existsSync(file));
