@@ -424,7 +424,7 @@ function compare(body, attempt, decisions, repo) {
 function readBack(run, repo, id) {
   const read = getComment(run, repo, id);
   if (read.error) return read;
-  return isMarked(read.comment.body) ? read : { error: 'the comment lost its marker after the write, nothing restored' };
+  return isMarked(read.comment.body) ? read : { error: 'the comment lost its marker after the write, no further write made' };
 }
 
 // Reads the comment back and restores lost lines once:

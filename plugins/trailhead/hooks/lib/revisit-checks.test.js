@@ -480,6 +480,7 @@ for (const [name, lose] of [['absent', (b) => b.replace(`\n${NEW}`, '')], ['back
   ]) {
     const s = session(changes);
     ok(`read back: ${name} is an error`, s.r.code === 1 && s.r.out.status === 'error' && s.r.out.written === true && /marker/.test(s.r.out.reason));
+    eq(`read back: ${name}: a reason true with or without a restore`, s.r.out.reason, 'the comment lost its marker after the write, no further write made');
     eq(`read back: ${name}: no restore into it`, s.t.counts.update, updates);
   }
 }
