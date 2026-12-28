@@ -432,7 +432,6 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   refused('a line break in a reason', [...all.slice(0, 2), 'y.js: one\ntwo'], /line break/);
   refused('a reason that reads back as two entries', ['x.js: a; q.js: b', all[0], all[2]], /read back/);
   refused('only an unchanged cite', ['z.js: same'], /changed or touched/, 'Still');
-
   const t = makeTracker(body);
   const r = run(restampArgs(s, 'Alpha', tip, [...all, 'q.js: an extra reason on a cited file']), t);
   eq('restamp: several reasons make one line', r.json, { status: 'restamped', line: `Codebase: Alpha restamped, no change (${[...all, 'q.js: an extra reason on a cited file'].join('; ')})` });
@@ -510,7 +509,6 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   eq('removed: it needs the reason', pendingOf(noWye, [YES, 'Codebase: Wye patched']), ['Wye']);
   eq('removed: a patched line with the reason clears', pendingOf(noWye, [YES, 'Codebase: Wye patched (y.js: dropped with the module)']), []);
   eq('removed: a `moved by` line clears', pendingOf(noWye, [YES, 'Codebase: Wye moved by #5']), []);
-
   t.set(bodyOf(wye(tip)));
   const covered = save(JSON.stringify(run(argsOf(s, tip), t).json));
   eq('removed: unflagged, stamp covering the floor, asks nothing', names(final(bodyOf(zed(s.c0)), ['none'], ['--before', covered]).json.pending), []);
@@ -545,16 +543,16 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   const own = commit(s.dir, { 'x.js': '1\n' }, 'own', 395);
   const tip = commit(s.dir, { 'y.js': '1\n', 'w.js': '1\n' }, 'outside', 7);
   const make = (stamps, legacyText) => bodyOf(
-    facet('None', stamps.none, ['z.js']), facet('Unknown', stamps.unknown, ['x.js', 'y.js']), facet('Side', stamps.side, ['x.js', 'y.js']),
+    facet('None', stamps.none, ['z.js']), facet('Unknown', stamps.unknown, ['x.js', 'y.js'], stamps.unknown === tip ? 'Another ticket\'s words.' : 'Words.'), facet('Side', stamps.side, ['x.js', 'y.js']),
     facet('Added', stamps.added, stamps.added === tip ? ['x.js', 'w.js'] : ['x.js'], 'Words.'), facet('Legacy', stamps.legacy, null, legacyText),
   );
   const old = { none: null, unknown: 'deadbee', side, added: s.c0, legacy: s.c0 };
   const t = makeTracker(make(old, 'Reads `x.js`.'));
   const before = save(JSON.stringify(run(argsOf(s, tip), t).json));
   t.set(make({ none: tip, unknown: tip, side: tip, added: tip, legacy: tip }, 'Reads `x.js` and `y.js`.'));
-  // the text of Unknown and Side is unchanged, so theirs is a restamp
+  // restamps: Side's text is unchanged, Unknown's was changed by the ticket its `moved by` names
   const lines = [...['Unknown', 'Side'].map((n) => `Codebase: ${n} restamped, no change (x.js: same)`), ...['Added', 'Legacy'].map((n) => `Codebase: ${n} patched`)];
-  const r = run(argsOf(s, tip, ['--before', before, '--comment-file', save([...lines, 'Codebase: Side moved by #7'].join('\n'))]), t).json;
+  const r = run(argsOf(s, tip, ['--before', before, '--comment-file', save([...lines, 'Codebase: Side moved by #7', 'Codebase: Unknown moved by #7'].join('\n'))]), t).json;
   eq('added cite and legacy facet: the change shows up at the final check', names(r.pending), ['Added', 'Legacy']);
   eq('uncomparable stamps: reported, nothing pending because of them', r.uncompared.map((u) => `${u.name}:${u.reason}`), ['None:unstamped', 'Unknown:unknown', 'Side:not-ancestor']);
 }
@@ -572,9 +570,11 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   eq('fork point, stamp not moving: both clear', pendingOf('Codebase: Alpha restamped, no change (x.js: same; y.js: same)'), []);
   const claimed = 'Codebase: Alpha patched\nCodebase: Alpha moved by #999';
   eq('fork point, stamp not moving: `moved by` does not lift the kind check', pendingOf(claimed), ['Alpha']);
+  t.set(bodyOf(facet('Alpha', fork, ['x.js', 'y.js'], 'Patched again at the same commit.')));
+  const both = 'Codebase: Alpha restamped, no change (x.js: same; y.js: same)';
+  eq('same commit, text changed: a restamp needs the `moved by` line', [pendingOf(both), pendingOf(`${both}\nCodebase: Alpha moved by #999`)], [['Alpha'], []]);
   eq('no baseline: no kind to lift, the same lines pass', names(run(argsOf(s, fork, ['--comment-file', save(claimed + '\n')]), t).json.pending), []);
 }
-
 // --- the line grammar, at the check -------------------------------------------------------
 {
   const spaced = 'dir/my notes (v2).md';
@@ -767,7 +767,6 @@ if (!signingKit) {
   eq('audit: names an unstamped facet once', r.json.audit.split('NoStamp').length - 1, 1);
   eq('first check: nothing is written to the tracker', [t.writes.length, t.edits], [0, 0]);
 }
-
 // --- check: a fork-point floor, the ticket's commits not merged yet ----------------------
 {
   const s = emptyRepo({ 'x.js': 'x0\n', 'y.js': 'y0\n' });
