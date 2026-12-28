@@ -290,7 +290,7 @@ function recordCheck(o, result) {
     fs.renameSync(tmp, file);
     return null;
   } catch (err) {
-    if (tmp) { try { fs.unlinkSync(tmp); } catch { /* pulizia best effort */ } }
+    if (tmp) { try { fs.unlinkSync(tmp); } catch { /* best-effort cleanup */ } }
     return `could not record this check in ${RUNTIME_DIR}/${RECORD_FILE}: ${(err && err.message) || err}`;
   }
 }
