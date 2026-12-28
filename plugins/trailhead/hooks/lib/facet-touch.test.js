@@ -390,6 +390,50 @@ const BODY0 = bodyOf(facet('Alpha', S.c0, ['src/a.js', 'src/keep.js'], 'Alpha te
   ok('restamp: check then clears the facet', names(after.json.pending).length === 0 && after.json.flagged[0].covered === true);
 }
 
+// --- restamp: a reason for every changed cited file ---------------------------------------
+const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.dir, '--ticket', '395', '--issue', '5', '--facet', facetName, '--stamp', stamp, ...reasons.flatMap((r) => ['--reason', r])];
+{
+  // a cite with a space is dropped by the sanitiser: a spaced path comes from a cited directory
+  const spaced = 'dir/my notes (v2).md';
+  const s = emptyRepo({ 'x.js': '0\n', 'y.js': '0\n', 'z.js': '0\n', 'q.js': '0\n', [spaced]: '0\n' });
+  commit(s.dir, { 'x.js': '1\n', [spaced]: '1\n' }, 'own', 395);
+  const tip = commit(s.dir, { 'y.js': '1\n' }, 'outside');
+  const body = bodyOf(facet('Alpha', s.c0, ['x.js', 'y.js', 'q.js', 'dir']), facet('Unflagged', s.c0, ['y.js']), facet('Still', s.c0, ['z.js']));
+  const refused = (label, reasons, pattern, name = 'Alpha') => {
+    const t = makeTracker(body);
+    const r = run(restampArgs(s, name, tip, reasons), t);
+    ok(`restamp: ${label} is refused and writes nothing: ${r.json.error}`, r.code === 2 && r.json.status === 'refused' && t.writes.length === 0 && pattern.test(r.json.error));
+  };
+  const all = [`${spaced}: reflowed`, 'x.js: renamed a local: same shape, (mostly); no more', 'y.js: version bump only'];
+  refused('one reason for three changed files', all.slice(0, 1), /no reason for x\.js, y\.js/);
+  refused('an unknown file', [...all, 'nope.js: x'], /nope\.js/);
+  refused('the same file twice', [...all, 'x.js: again'], /twice/);
+  refused('an empty reason among several', [...all.slice(0, 2), 'y.js:  '], /non-empty/);
+  refused('a line break in a reason', [...all.slice(0, 2), 'y.js: one\ntwo'], /line break/);
+  refused('a reason that reads back as two entries', ['x.js: a; q.js: b', all[0], all[2]], /read back/);
+  refused('only an unchanged cite', ['z.js: same'], /changed or touched/, 'Still');
+
+  const t = makeTracker(body);
+  const r = run(restampArgs(s, 'Alpha', tip, [...all, 'q.js: an extra reason on a cited file']), t);
+  eq('restamp: several reasons make one line', r.json, { status: 'restamped', line: `Codebase: Alpha restamped, no change (${[...all, 'q.js: an extra reason on a cited file'].join('; ')})` });
+  const u = run(restampArgs(s, 'Unflagged', tip, ['y.js: version bump only']), makeTracker(body));
+  eq('restamp: an unflagged facet with a changed cite is accepted', [u.code, u.json.status], [0, 'restamped']);
+}
+
+{
+  const s = emptyRepo({ 'x.js': '0\n', 'y.js': '0\n' });
+  const fork = commit(s.dir, { 'n.js': 'n\n' }, 'fork point');
+  git(s.dir, ['checkout', '-q', '-b', 'ticket']);
+  commit(s.dir, { 'x.js': '1\n' }, 'own x', 395);
+  commit(s.dir, { 'y.js': '1\n' }, 'own y', 395);
+  for (const [label, stamp] of [['behind the fork point', s.c0], ['at the fork point, not moving', fork]]) {
+    const t = makeTracker(bodyOf(facet('Alpha', stamp, ['x.js', 'y.js'])));
+    const one = run(restampArgs(s, 'Alpha', fork, ['x.js: same']), t);
+    ok(`restamp: fork point, stamp ${label}: one reason of two is refused`, one.code === 2 && /no reason for y\.js/.test(one.json.error) && t.writes.length === 0);
+    eq(`restamp: fork point, stamp ${label}: both reasons pass`, run(restampArgs(s, 'Alpha', fork, ['x.js: same', 'y.js: same']), t).code, 0);
+  }
+}
+
 // --- select: the facets citing files the change will touch -----------------------------
 const sel = (extra) => ['select', '--repo', S.dir, '--issue', '5', '--gh-repo', 'o/r', ...extra];
 {

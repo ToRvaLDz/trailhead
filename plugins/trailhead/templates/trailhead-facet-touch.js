@@ -6,7 +6,7 @@
 //   check   --repo <dir> --ticket <n> --issue <codebase n> --floor <sha>
 //           [--gh-repo <owner/name>] [--before <file>] [--comment-file <file>]
 //   restamp --repo <dir> --ticket <n> --issue <codebase n> --facet <name> --stamp <sha>
-//           --reason "<file>: <why>" [--gh-repo <owner/name>]
+//           --reason "<file>: <why>" [--reason ...] [--gh-repo <owner/name>]
 //   select  --repo <dir> --issue <codebase n> [--file <path>]... [--text-file <file>]
 //           [--gh-repo <owner/name>]       (read-only: the Plan step's by-file facet filter)
 //
@@ -234,6 +234,71 @@ function auditOf(uncheckable, uncompared) {
   return notes.length ? notes.join('. ') : null;
 }
 
+// --- reasons ------------------------------------------------------------------------------
+// The known files `text` names at `at`, as "<file>: ".
+const namedAt = (text, at, known) => known.filter((k) => text.startsWith(`${k}: `, at));
+
+const repeated = (files) => files.find((f, i) => files.indexOf(f) !== i);
+
+// Null, or why these { file, why } entries are not acceptable.
+function entriesProblem(entries) {
+  const empty = entries.find((e) => !e.why);
+  if (empty) return `empty reason for ${empty.file}`;
+  const twice = repeated(entries.map((e) => e.file));
+  return twice ? `${twice} is given twice` : null;
+}
+
+// The text between a line's parentheses. An entry starts only where a known file is named, so
+// any other punctuation belongs to the reason and a path with spaces parses.
+function parseEntries(text, known) {
+  const starts = [{ at: 0, files: namedAt(text, 0, known) }];
+  if (!starts[0].files.length) return { problem: 'the first reason names no changed, touched or cited file of this facet' };
+  for (let i = text.indexOf('; '); i >= 0; i = text.indexOf('; ', i + 1)) {
+    const files = namedAt(text, i + 2, known);
+    if (files.length) starts.push({ at: i + 2, files });
+  }
+  if (starts.some((s) => s.files.length > 1)) return { problem: 'two files match at one position' };
+  const entries = starts.map(({ at, files: [file] }, n) => {
+    const end = n + 1 < starts.length ? starts[n + 1].at - 2 : text.length;
+    return { file, why: text.slice(at + file.length + 2, end).trim() };
+  });
+  const problem = entriesProblem(entries);
+  return problem ? { problem } : { entries };
+}
+
+const formatEntries = (entries) => entries.map((e) => `${e.file}: ${e.why}`).join('; ');
+
+// The `--reason` values as entries, each naming one known file.
+function entriesOf(reasons, known) {
+  const entries = [];
+  for (const raw of reasons.map((r) => r.trim())) {
+    const files = namedAt(raw, 0, known);
+    if (files.length > 1) return { problem: `two files match "${raw}"` };
+    if (!files.length) return { problem: `${raw.split(': ')[0]} is not a changed or touched file that this facet cites` };
+    entries.push({ file: files[0], why: raw.slice(files[0].length + 2).trim() });
+  }
+  const problem = entriesProblem(entries);
+  return problem ? { problem } : { entries };
+}
+
+// The `restamped` line of these reasons, or { problem }: one reason on a changed or touched
+// file at least, one for every changed file, and a line that reads back as given.
+function restampLine(name, reasons, { paths, changed, touched }) {
+  const known = union(paths, changed, touched);
+  const { entries, problem } = entriesOf(reasons, known);
+  if (problem) return { problem };
+  const given = entries.map((e) => e.file);
+  if (![...changed, ...touched].some((f) => given.includes(f))) return { problem: `no reason names a changed or touched file that facet "${name}" cites` };
+  const missing = changed.filter((f) => !given.includes(f));
+  if (missing.length) return { problem: `no reason for ${missing.join(', ')}: give one --reason each` };
+  const text = formatEntries(entries);
+  const back = parseEntries(text, known);
+  if (back.problem || JSON.stringify(back.entries) !== JSON.stringify(entries)) {
+    return { problem: 'the line would not read back as given (a reason holds "; <file>: "): reword it' };
+  }
+  return { line: `Codebase: ${name} restamped, no change (${text})` };
+}
+
 // --- comment lines ----------------------------------------------------------------------
 // The single `Codebase:` line of a facet in the comment, as { kind } or { problem }.
 function lineFor(lines, name, allowedFiles) {
@@ -372,17 +437,17 @@ function recordCheck(o, result) {
 }
 
 // --- restamp -----------------------------------------------------------------------------
-function parseReason(reason) {
-  const i = String(reason || '').indexOf(': ');
-  const file = i < 0 ? '' : reason.slice(0, i).trim();
-  const why = i < 0 ? '' : reason.slice(i + 2).trim();
-  if (!file || !why) throw new Fail('--reason must be "<file>: <why>" with a non-empty why', 'refused');
-  return { file, why };
+// The syntax of a `--reason`, checked before anything is read. Which file it names is judged
+// against the live facet.
+function assertReason(reason) {
+  const i = reason.indexOf(': ');
+  if (i < 0 || !reason.slice(0, i).trim() || !reason.slice(i + 2).trim()) throw new Fail('--reason must be "<file>: <why>" with a non-empty why', 'refused');
+  if (/[\r\n]/.test(reason)) throw new Fail('a --reason cannot contain a line break', 'refused');
 }
 
 // Validated on the live body inside the write's compute step; a refusal there is
 // recorded in `state` (nothing is written) and reported as a refusal, exit 2.
-function restampCompute(o, ctx, reason, state) {
+function restampCompute(o, ctx, state) {
   return (body) => {
     state.refusal = null;
     const refuse = (msg) => { state.refusal = msg; return { error: msg }; };
@@ -390,9 +455,12 @@ function restampCompute(o, ctx, reason, state) {
     if (matches.length === 0) return refuse(`no facet named "${o.facet}"`);
     if (matches.length > 1) return refuse(`duplicate facet name "${o.facet}"`);
     const [f] = matches;
-    if (!touchedCites(citedPaths(f), ctx.touched).includes(reason.file)) {
-      return refuse(`${reason.file} is not a touched file that facet "${o.facet}" cites`);
-    }
+    const paths = citedPaths(f);
+    // an old stamp that cannot be compared asks for no file: only the touched ones remain
+    const { onRestamp = [] } = changedSince(ctx, f.sha, resolveCommit(o.repo, o.stamp), paths);
+    const built = restampLine(f.name, o.reasons, { paths, changed: onRestamp, touched: touchedCites(paths, ctx.touched) });
+    if (built.problem) return refuse(built.problem);
+    state.line = built.line;
     const text = f.text.replace(/^(?:[ \t]*\n)+/, '');
     const r = applyOp(body, { kind: 'replace', section: f.name, text, stamp: o.stamp });
     return r.error ? refuse(r.error) : r.body;
@@ -400,17 +468,18 @@ function restampCompute(o, ctx, reason, state) {
 }
 
 function restamp(o, io) {
-  const reason = parseReason(o.reason);
+  if (!o.reasons.length) throw new Fail('--reason must be "<file>: <why>" with a non-empty why', 'refused');
+  o.reasons.forEach(assertReason);
   if (!SHA_RE.test(String(o.stamp)) || !resolveCommit(o.repo, o.stamp)) throw new Fail(`--stamp ${o.stamp} is not a known commit sha`, 'refused');
   const commits = commitsOf(o, 'restamp');
-  const ctx = { touched: touchedOf(o.repo, commits) };
-  const state = { refusal: null };
-  const g = guardedWrite(o.issue, restampCompute(o, ctx, reason, state), {
+  const ctx = { repo: o.repo, commits, touched: touchedOf(o.repo, commits), cache: new Map() };
+  const state = { refusal: null, line: null };
+  const g = guardedWrite(o.issue, restampCompute(o, ctx, state), {
     gh: io.gh, repo: o.ghRepo, guard: io.guard, scanText: ' ', tmpdir: io.tmpdir, firstEditDelta2: io.firstEditDelta2,
   });
   if (state.refusal) throw new Fail(state.refusal, 'refused');
   if (!g.ok) return { code: 1, result: { status: 'error', error: g.reason } };
-  return { code: 0, result: { status: 'restamped', line: `Codebase: ${o.facet} restamped, no change (${reason.file}: ${reason.why})` } };
+  return { code: 0, result: { status: 'restamped', line: state.line } };
 }
 
 // --- select ------------------------------------------------------------------------------
@@ -456,15 +525,15 @@ function select(o, io) {
 const FLAGS = {
   check: { '--repo': 'repo', '--ticket': 'ticket', '--issue': 'issue', '--gh-repo': 'ghRepo', '--floor': 'floor', '--before': 'before', '--comment-file': 'commentFile' },
   select: { '--repo': 'repo', '--issue': 'issue', '--gh-repo': 'ghRepo', '--file': 'files', '--text-file': 'textFile' },
-  restamp: { '--repo': 'repo', '--ticket': 'ticket', '--issue': 'issue', '--gh-repo': 'ghRepo', '--facet': 'facet', '--stamp': 'stamp', '--reason': 'reason' },
+  restamp: { '--repo': 'repo', '--ticket': 'ticket', '--issue': 'issue', '--gh-repo': 'ghRepo', '--facet': 'facet', '--stamp': 'stamp', '--reason': 'reasons' },
 };
 const REQUIRED = { check: ['ticket', 'issue', 'floor'], restamp: ['ticket', 'issue', 'facet', 'stamp'], select: ['issue'] };
-const REPEATABLE = new Set(['files']);
+const REPEATABLE = new Set(['files', 'reasons']);
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (!FLAGS[command]) throw new Fail('usage: trailhead-facet-touch.js <check|restamp|select> --repo <dir> --ticket <n> --issue <n> ...');
-  const o = { command, repo: '.', files: [] };
+  const o = { command, repo: '.', files: [], reasons: [] };
   for (let i = 0; i < rest.length; i++) {
     const key = FLAGS[command][rest[i]];
     if (!key) throw new Fail(`usage: unknown argument: ${rest[i]}`);
