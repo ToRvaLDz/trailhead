@@ -1041,6 +1041,11 @@ allows('silent verb, quoted or closing forms', [
   '[ -f .env ] >/dev/null', '[ -f .env ] > /dev/null', '[[ -f .env ]] 2>/dev/null && echo y', '[ \\( -f .env \\) ]', 'rm -f "a (1)/.env"',
   'test ! -f .env -a -e .env', '[ .env -nt x -o .env -ot x ]', '[[ .env != x ]]',
 ]);
+// #454: the ticket's must-stay-blocked list.
+denies('must stay blocked', [
+  'cat .env', 'echo .env | xargs cat', 'find . -name .env -exec cat {} \\;', 'ls .env && cat .env', 'git diff -- .env',
+  'git log -p -- .env',
+]);
 // A missing or broken position module only turns the new exemptions off.
 for (const [state, stub] of [['missing', null], ['broken', 'const = ;']]) {
   const fs = require('fs');
