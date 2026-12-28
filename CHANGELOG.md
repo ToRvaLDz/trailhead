@@ -4,6 +4,9 @@ All notable changes to trailhead are recorded here. This project follows [Semant
 
 ## Unreleased
 
+### Added
+- **The audit looks up outside revisit conditions, if you say so (#457).** It now lists the `Revisit if:` conditions it cannot judge from the code or the tracker, split into those a public page can answer and those only you can. It offers one online lookup for the former, showing the exact questions first, and records each result with its link in a comment on the dashboard issue, so the next audit shows when it was last checked. A decision can note where to look, with `(check: <link>)`.
+
 ### Fixed
 - **Checking or deleting a secret file no longer loses the whole command (#454).** `test` (also `[` / `[[`), `rm`, `touch` and `chmod` may now name a secret file, also inside a longer command: none of them prints its content. Recursive `rm` stays blocked. Two reads that got through are now blocked: `cat<.env`, with `<` glued to the word before it, and `git check-ignore --stdin < .env`.
 - **The installer no longer wipes a settings file it cannot read (#456).** With a syntax error in `settings.json` or `hooks.json`, or a `config.toml` it had no permission to read, install, update and uninstall replaced the file and lost your settings. Now they stop before changing anything and name the file to fix.
