@@ -473,17 +473,14 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   const YES = 'Codebase: Alpha patched (y.js: version bump only)';
   const patched = bodyOf(alpha(tip, 'New words.'), wye(s.c0), zed(s.c0));
   const restamped = bodyOf(alpha(tip), wye(s.c0), zed(s.c0));
-
   eq('reason: a patch without it stays pending', pendingOf(patched, ['Codebase: Alpha patched']), ['Alpha']);
   ok('reason: the problem names the file', /no reason for y\.js/.test(problems(final(patched, ['Codebase: Alpha patched']), 'Alpha').join()));
   eq('reason: a patch with it clears', pendingOf(patched, [YES]), []);
   eq('reason: a restamp with one of two stays pending', pendingOf(restamped, ['Codebase: Alpha restamped, no change (x.js: same)']), ['Alpha']);
   eq('reason: a restamp with both clears', pendingOf(restamped, ['Codebase: Alpha restamped, no change (x.js: same; y.js: same)']), []);
-
   // the union of the old and the new cites
   eq('cites: a dropped cite still needs its reason', pendingOf(bodyOf(alpha(tip, 'New.', ['x.js']), wye(s.c0), zed(s.c0)), ['Codebase: Alpha patched']), ['Alpha']);
   eq('cites: a dropped cite takes its reason', pendingOf(bodyOf(alpha(tip, 'New.', ['x.js']), wye(s.c0), zed(s.c0)), [YES]), []);
-
   // moved, not flagged
   const wMoved = bodyOf(alpha(tip, 'New.'), wye(tip), zed(s.c0));
   eq('moved: no line is pending', pendingOf(wMoved, [YES]), ['Wye']);
@@ -503,7 +500,6 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   eq('moved: by both, the own line decides and either kind is accepted', pendingOf(patched, ['Codebase: Alpha restamped, no change (x.js: same; y.js: handled in #7)', 'Codebase: Alpha moved by #7']), []);
   eq('moved: by both, the reasons are still asked', pendingOf(patched, ['Codebase: Alpha patched', 'Codebase: Alpha moved by #7']), ['Alpha']);
   eq('moved: a longer form of the same sha is no move', pendingOf(bodyOf(alpha(tip, 'New.'), wye(s.c0.slice(0, 9)), zed(s.c0)), [YES]), []);
-
   // renamed or removed
   const renamed = bodyOf(facet('Beta', tip, ['x.js', 'y.js']), wye(s.c0), zed(s.c0));
   eq('renamed: the old name needs the reason', pendingOf(renamed, ['Codebase: Alpha patched', 'Codebase: Beta patched']), ['Alpha']);
@@ -526,7 +522,6 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   eq('supplement: two lines in one file stay an error', names(supplement([YES, YES]).json.pending), ['Alpha']);
   const moved = save(`${YES}\nCodebase: Wye moved by #7\n`);
   eq('supplement: a `moved by` line of the posted comment survives', names(final(wMoved, ['nothing'], ['--before', before, '--comment-file', moved]).json.pending), []);
-
   // without --before the lines are still judged, and the output says what was not checked
   const bare = final(patched, ['Codebase: Alpha patched'], []);
   eq('no --before: judged on the lines alone', [names(bare.json.pending), bare.json.warnings.length], [[], 1]);
@@ -573,6 +568,9 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   const pendingOf = (line) => names(run(argsOf(s, fork, ['--before', before, '--comment-file', save(line + '\n')]), t).json.pending);
   eq('fork point, stamp not moving: one reason of two is pending', pendingOf('Codebase: Alpha restamped, no change (x.js: same)'), ['Alpha']);
   eq('fork point, stamp not moving: both clear', pendingOf('Codebase: Alpha restamped, no change (x.js: same; y.js: same)'), []);
+  const claimed = 'Codebase: Alpha patched\nCodebase: Alpha moved by #999';
+  eq('fork point, stamp not moving: `moved by` does not lift the kind check', pendingOf(claimed), ['Alpha']);
+  eq('no baseline: no kind to lift, the same lines pass', names(run(argsOf(s, fork, ['--comment-file', save(claimed + '\n')]), t).json.pending), []);
 }
 
 // --- the line grammar, at the check -------------------------------------------------------

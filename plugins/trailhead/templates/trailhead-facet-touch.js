@@ -363,8 +363,8 @@ function owedBy(ctx, { base, live, paths }) {
   return { onPatch, onRestamp };
 }
 
-// Why the facet's own line does not clear it, or null. `shared`: another ticket moved it
-// too, and may have changed the text, so either kind is accepted.
+// Why the facet's own line does not clear it, or null. `shared`: its stamp moved and another
+// ticket is named for it too, which may have changed the text, so either kind is accepted.
 function ownProblem(ctx, view, lines, shared) {
   if (!lines.length) {
     return view.flagged ? 'no `Codebase:` line' : 'its stamp moved or it is gone: no `Codebase:` line of this ticket and no `moved by #<n>` naming the ticket that did it';
@@ -375,7 +375,7 @@ function ownProblem(ctx, view, lines, shared) {
   const { kind, entries, problem } = parseOwnLine(lines[0], union(view.paths, changed));
   if (problem) return problem;
   const required = requiredKind(view);
-  if (required && kind !== required && !(shared && view.live)) return `needs a ${required} line for this change, got ${kind}`;
+  if (required && kind !== required && !shared) return `needs a ${required} line for this change, got ${kind}`;
   const given = entries.map((e) => e.file);
   // with nothing changed or touched (a stamp moved for no change) a cited file has to do
   const proof = changed.length ? changed : view.paths;
@@ -409,7 +409,8 @@ function judge(ctx, o, view, comments) {
   const moved = latestLines(comments, name, isMovedLine);
   const otherProblem = movedProblem(moved, o);
   if (!flagged && !own.length && moved.length && !otherProblem) return clear;
-  const bad = otherProblem || ownProblem(ctx, view, own, moved.length > 0);
+  const shared = moved.length > 0 && hasMoved(ctx.repo, view.base, view.live);
+  const bad = otherProblem || ownProblem(ctx, view, own, shared);
   return {
     problems: bad ? [...uncovered, bad] : uncovered,
     lineProblems: bad ? [{ facet: name, problem: bad }] : [],
