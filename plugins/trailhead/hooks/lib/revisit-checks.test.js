@@ -351,6 +351,8 @@ const NEW_ENTRY = entry(451, { outcome: 'not met' });
   const r = write(t, { set: [NEW_ENTRY], remove: [1] }, ['--dry-run'], { guard: undefined });
   eq('dry-run: same shape, with the real secret guard', r.out, changed({ set: [451], removed: [1], dryRun: true }));
   ok('dry-run: nothing written', t.writes() === 0 && t.files.length === 0);
+  const same = write(makeTracker({ comments: [comment(1, bodyOf(NEW))] }), { set: [NEW_ENTRY] }, ['--dry-run']);
+  eq('dry-run: nothing to change keeps the flag', same.out, changed({ status: 'unchanged', dryRun: true }));
   const fresh = write(makeTracker(), { set: [NEW_ENTRY] }, ['--dry-run'], { guard: undefined });
   ok('dry-run: says it would create', fresh.out.created === true && fresh.out.comment === null);
 }

@@ -452,7 +452,7 @@ function writeCommand(run, o, emit, deps) {
     return 0;
   };
   const url = record.comment ? record.comment.url : null;
-  if (next === before) return done('unchanged', url);
+  if (next === before) return done('unchanged', url, o.dryRun ? { dryRun: true } : {});
   const problem = scanProblem(next, deps.guard);
   if (problem) return fail(problem);
   const report = { created: !record.comment, set: wanted.set, removed: wanted.removed };
