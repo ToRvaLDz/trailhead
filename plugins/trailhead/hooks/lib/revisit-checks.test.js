@@ -455,5 +455,19 @@ for (const [name, lose] of [['absent', (b) => b.replace(`\n${NEW}`, '')], ['back
   ok('read back: a new comment is read back by id', created.out.status === 'ok' && made.calls.some((c) => c === 'api repos/o/r/issues/comments/500'));
 }
 
+// A comment that lost its marker is no longer the record: nothing is restored into it.
+{
+  const bare = (b) => b.replace(MARKER, 'rewritten');
+  for (const [name, changes, updates] of [
+    ['lines lost with the marker', { 2: () => 'rewritten' }, 1],
+    ['lines kept without the marker', { 2: bare }, 1],
+    ['the marker gone after the restore', { 2: (b) => b.replace(`\n${NEW}`, ''), 3: bare }, 2],
+  ]) {
+    const s = session(changes);
+    ok(`read back: ${name} is an error`, s.r.code === 1 && s.r.out.status === 'error' && s.r.out.written === true && /marker/.test(s.r.out.reason));
+    eq(`read back: ${name}: no restore into it`, s.t.counts.update, updates);
+  }
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`revisit-checks.test.js: ${passed} checks passed`);

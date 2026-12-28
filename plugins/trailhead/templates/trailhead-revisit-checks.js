@@ -24,7 +24,8 @@
 // change, everything else stays byte-identical; the helper sets the date (UTC day).
 // The comment is then read back by id: a changed line found lost (absent, or as it was
 // before; a removed one back) is restored once, and a line that is neither is another
-// session's result, left in place and listed in `superseded`. A failure after the write
+// session's result, left in place and listed in `superseded`. A comment that lost the marker
+// is not restored into (an error). A failure after the write
 // answers {"status":"error","written":true}, with "missing":[n] for lines still lost.
 // The whole new body is secret-scanned before every write; no guard, no write. There is
 // no lock: two updates at the same instant can lose a line.
@@ -412,11 +413,18 @@ function compare(body, attempt, decisions, repo) {
   return { lost, superseded };
 }
 
+// A read-back that is still the record: a comment without the marker is never restored into.
+function readBack(run, repo, id) {
+  const read = getComment(run, repo, id);
+  if (read.error) return read;
+  return isMarked(read.comment.body) ? read : { error: 'the comment lost its marker after the write, nothing restored' };
+}
+
 // Reads the comment back and restores lost lines once:
 // { restored, superseded } | { error, missing? }.
 function verify(run, repo, id, attempt, deps) {
   const decisions = [...attempt.changes.keys()];
-  const first = getComment(run, repo, id);
+  const first = readBack(run, repo, id);
   if (first.error) return first;
   const seen = compare(first.comment.body, attempt, decisions, repo);
   if (!seen.lost.length) return { restored: [], superseded: seen.superseded };
@@ -426,7 +434,7 @@ function verify(run, repo, id, attempt, deps) {
   if (problem) return gaveUp(problem);
   const sent = sendBody(run, updateArgs(repo, id), again, deps.tmpdir);
   if (sent.error) return gaveUp(sent.error);
-  const second = getComment(run, repo, id);
+  const second = readBack(run, repo, id);
   if (second.error) return second;
   const after = compare(second.comment.body, attempt, decisions, repo);
   if (after.lost.length) return { error: 'lines are still missing after one restore', missing: after.lost };
