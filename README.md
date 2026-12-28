@@ -42,7 +42,7 @@ A real project doesn't fit in one agent session. Ask for "the whole app" and you
 - **🤖 Hand it a map, come back.** `/trailhead:auto` works a map unattended, in up to four parallel slots, and leaves a report, the tickets that need you, and commits to push.
 - **👥 Built for teams.** Many people and agents share one frontier, one ticket each. Pause, resume or split a ticket, and run several maps side by side.
 - **🎨 Mockups and acceptance.** See the screen before it's coded, and close a feature only after it was tried the way a user would.
-- **🛡️ Self-contained, with guardrails.** Nothing else to install: trailhead ships its own engine agents and twelve guardrail hooks, on Claude Code and Codex CLI. It can also suggest an installable skill that fits the work, never installing one without your yes.
+- **🛡️ Self-contained, with guardrails.** Nothing else to install: trailhead ships its own engine agents and thirteen guardrail hooks, on Claude Code and Codex CLI. It can also suggest an installable skill that fits the work, never installing one without your yes.
 
 <br>
 

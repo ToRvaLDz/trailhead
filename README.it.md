@@ -42,7 +42,7 @@ Un progetto vero non sta in una sessione di un agente. Chiedi «tutta l'app» e 
 - **🤖 Dagli una mappa, torna dopo.** `/trailhead:auto` lavora una mappa senza presidio, fino a quattro slot in parallelo, e lascia un report, i ticket che hanno bisogno di te e i commit da pushare.
 - **👥 Fatto per i team.** Persone e agenti condividono una frontier, un ticket a testa. Metti in pausa, riprendi o dividi un ticket, e porta avanti più mappe affiancate.
 - **🎨 Mockup e accettazione.** Vedi la schermata prima che venga scritta, e chiudi una funzionalità solo dopo averla provata come farebbe un utente.
-- **🛡️ Self-contained, con le guardie.** Niente altro da installare: trailhead ha i propri agent del motore e dodici hook di guardia, su Claude Code e Codex CLI. Può anche suggerire una skill installabile adatta al lavoro, senza mai installarla senza il tuo sì.
+- **🛡️ Self-contained, con le guardie.** Niente altro da installare: trailhead ha i propri agent del motore e tredici hook di guardia, su Claude Code e Codex CLI. Può anche suggerire una skill installabile adatta al lavoro, senza mai installarla senza il tuo sì.
 
 <br>
 

@@ -395,4 +395,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { detectOutward, readOutward, readMarker, ticketVerdict, evaluate, DEAD_LABELS };
+module.exports = { normalise, detectOutward, readOutward, readMarker, ticketVerdict, evaluate, DEAD_LABELS };

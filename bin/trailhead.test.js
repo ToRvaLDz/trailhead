@@ -923,11 +923,19 @@ ok('codex: hooks.json exists', fs.existsSync(codexHooksJsonPath));
 const codexHooksJson = JSON.parse(fs.readFileSync(codexHooksJsonPath, 'utf8'));
 const codexHooksJsonStr = JSON.stringify(codexHooksJson);
 ok('codex: hooks.json registers the merged Bash guards under PreToolUse', (codexHooksJson.hooks.PreToolUse || []).some((g) => g.matcher === 'Bash' &&
-  (g.hooks || []).some((h) => h.command.includes('trailhead-bash-guards.js') && h.command.endsWith(' --guards=commit,secret,install,body,labels,test,outward'))));
+  (g.hooks || []).some((h) => h.command.includes('trailhead-bash-guards.js') && h.command.endsWith(' --guards=commit,secret,install,body,labels,test,outward,facet'))));
 ok('codex: hooks.json registers none of the per-guard scripts on their own', !/trailhead-(commit|secret|install|search|body|labels)-guard\.js/.test(codexHooksJsonStr));
 ok('codex: the six guard modules the merged hook requires are still shipped (no search)',
   ['commit', 'secret', 'install', 'body', 'labels'].every((n) => fs.existsSync(path.join(codexDir, 'skills', 'trailhead', 'hooks', `trailhead-${n}-guard.js`))) &&
   fs.existsSync(path.join(codexDir, 'skills', 'trailhead', 'hooks', 'trailhead-bash-guards.js')));
+// #459: the facet guard finds the facet script in the Codex layout, and the installed
+// script loads with everything it requires.
+{
+  const script = require(path.join(codexDir, 'skills', 'trailhead', 'hooks', 'trailhead-facet-guard.js')).findScript();
+  ok('codex: the installed facet guard finds the facet script',
+    script !== null && fs.realpathSync(script) === fs.realpathSync(path.join(codexDir, 'skills', 'trailhead', 'templates', 'trailhead-facet-touch.js')));
+  ok('codex: the installed facet script loads', typeof require(script).refsCommits === 'function');
+}
 ok('codex: hooks.json registers injection-scanner under PostToolUse', (codexHooksJson.hooks.PostToolUse || []).some((g) => (g.hooks || []).some((h) => h.command.includes('trailhead-issue-injection-scanner.js'))));
 ok('codex: hooks.json registers check-update under SessionStart', (codexHooksJson.hooks.SessionStart || []).some((g) => (g.hooks || []).some((h) => h.command.includes('trailhead-check-update.js'))));
 
@@ -1219,6 +1227,14 @@ for (const helper of ['trailhead-issue-body.js', 'trailhead-dashboard.js']) {
     fs.readFileSync(installed, 'utf8') === fs.readFileSync(path.join(repoRoot, 'plugins', 'trailhead', 'templates', helper), 'utf8'));
   ok(`claude: ${helper} keeps its executable bit`, (fs.statSync(installed).mode & 0o111) !== 0);
 }
+// #459: the facet guard finds the facet script in the npm Claude layout, and the installed
+// script loads with everything it requires.
+{
+  const script = require(path.join(claudeDir, 'hooks', 'trailhead-facet-guard.js')).findScript();
+  ok('claude: the installed facet guard finds the facet script',
+    script !== null && fs.realpathSync(script) === fs.realpathSync(path.join(claudeDir, 'trailhead', 'templates', 'trailhead-facet-touch.js')));
+  ok('claude: the installed facet script loads', typeof require(script).refsCommits === 'function');
+}
 ok('claude: the installed issue-body helper finds the secret guard',
   require(path.join(claudeDir, 'trailhead', 'templates', 'trailhead-issue-body.js')).loadGuard() !== null);
 // Regression: the commit-guard does require('./lib/commit-message-check.js'), so
@@ -1379,7 +1395,7 @@ ok('claude: exactly one PreToolUse/Bash trailhead-bash-guards registration', (()
   const s = JSON.parse(settingsContent);
   return (s.hooks.PreToolUse || []).flatMap((g) => g.hooks || []).filter((h) => h.command.includes('trailhead-bash-guards.js')).length === 1;
 })());
-ok('claude: hooks/trailhead-bash-guards.js and its eight modules exist', ['bash-guards', 'commit-guard', 'secret-guard', 'install-guard', 'search-guard', 'body-guard', 'labels-guard', 'test-guard', 'outward-guard']
+ok('claude: hooks/trailhead-bash-guards.js and its nine modules exist', ['bash-guards', 'commit-guard', 'secret-guard', 'install-guard', 'search-guard', 'body-guard', 'labels-guard', 'test-guard', 'outward-guard', 'facet-guard']
   .every((n) => fs.existsSync(path.join(claudeDir, 'hooks', `trailhead-${n}.js`))));
 // mockup-link-guard: Claude-only PreToolUse(AskUserQuestion) backstop for the
 // Prototype "link in the same message as the approval ask" rule.
@@ -1777,7 +1793,7 @@ const bashGuardCommands = (registry) => (registry.hooks.PreToolUse || [])
   ok('(#207) codex migration: exit 0', out.status === 0);
   const cmds = bashGuardCommands(JSON.parse(fs.readFileSync(hooksJsonFile, 'utf8')));
   ok('(#207) codex migration: only the merged entry remains', cmds.length === 1 &&
-    cmds[0].endsWith(' --guards=commit,secret,install,body,labels,test,outward'));
+    cmds[0].endsWith(' --guards=commit,secret,install,body,labels,test,outward,facet'));
   const once = fs.readFileSync(hooksJsonFile, 'utf8');
   runInstaller([`--codex`, `--dir=${mDir}`]);
   ok('(#207) codex install twice leaves the same hooks.json', fs.readFileSync(hooksJsonFile, 'utf8') === once);
