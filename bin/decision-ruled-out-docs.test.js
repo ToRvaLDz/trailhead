@@ -109,6 +109,12 @@ for (const [name, re] of Object.entries({
   'no by-hand write': /no by-hand write/,
   'met joins the same run': /join the Revisit proposals of step 9 in the same run/,
 })) ok(`lookup: ${name}`, re.test(lookup));
+ok('lookup: a `[map]` audit covers its own decisions', /A `\[map\]` audit covers that map's decisions only/.test(lookup));
+ok('lookup: offered whatever was last checked', /whatever was last checked/.test(lookup));
+ok('revisit pass: a recorded "met" settles a candidate', /a recorded "met" settles it/.test(pass));
+ok('audit intro: a single yes covers search and write', /one place where a single yes covers both a search and the write/.test(audit));
+ok('audit proposals: the evidence may be the public link with its check date', /the public link with its check date/.test(revisit));
+ok('audit notes: a replaced dashboard only offers the search again', /dashboard issue is replaced, the search is only offered again/.test(audit));
 ok('lookup: the marker is never affected', /public lookup \(step 8b\) and its results never affect the marker/.test(audit));
 ok('converge: `(check: <link>)` with version, proposed and never invented', converge.includes('`(check: <link>)`') && converge.includes('`(check: <link>, as of <version>)`') && /final confirmation and omit it rather than inventing it/.test(converge) && /existing lines are not rewritten/.test(converge));
 const substrate = read(`${SK}/_shared/substrate.md`);
