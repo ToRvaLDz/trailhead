@@ -7,17 +7,22 @@
 //
 // CLI:
 //   node trailhead-revisit-checks.js read --repo <owner/name>
+//   node trailhead-revisit-checks.js write --repo <owner/name> --file <json> [--dry-run]
+// The file is {"set":[{"decision":n,"outcome":"met|not met|unclear","link":"https://..."}],
+// "remove":[n]}. No free text: unknown keys are refused and the whole input is validated
+// before any gh call ({"status":"error","reason":"invalid input","invalid":[...]}).
 //
 // read prints
 //   {"status":"ok","issue","comment":url|null,"entries":[{decision,date,outcome,link}],
 //    "malformed":n,"duplicates":[urls],"ignored":n}
-// or {"status":"no-dashboard"}. Stored lines that fail the link and outcome rules are
+// or {"status":"no-dashboard"} (write also {"status":"no-access"}). Stored lines that fail the link and outcome rules are
 // counted in `malformed` and never returned.
 //
 // Every command prints exactly one JSON line on stdout; an error is
 // {"status":"error","reason":"...","written":bool} (never read it as "no record").
 // Exit 0 on an answered status, 1 on an error, 2 on a usage error (stderr).
 
+const fs = require('fs');
 const { spawnSync } = require('child_process');
 const { gitEnv } = require('./trailhead-git-env.js');
 
@@ -232,22 +237,92 @@ function readCommand(run, o, emit) {
   return 0;
 }
 
+// --- input ---------------------------------------------------------------------
+
+const INPUT_KEYS = Object.freeze(['set', 'remove']);
+const ENTRY_KEYS = Object.freeze(['decision', 'outcome', 'link']);
+const isDecision = (n) => Number.isSafeInteger(n) && n > 0;
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function entryProblem(e, repo) {
+  if (!isObject(e)) return 'the entry is not an object';
+  const unknown = Object.keys(e).find((k) => !ENTRY_KEYS.includes(k));
+  if (unknown !== undefined) return `unknown key "${unknown}"`;
+  if (!isDecision(e.decision)) return 'decision is not a positive integer';
+  if (!OUTCOMES.includes(e.outcome)) return `outcome is not one of: ${OUTCOMES.join(', ')}`;
+  return linkProblem(e.link, repo);
+}
+
+// One { decision, reason } per bad entry of the whole input, in file order.
+function entryErrors(set, remove, repo) {
+  const seen = new Set();
+  const invalid = [];
+  const check = (decision, problem) => {
+    const reason = problem || (seen.has(decision) ? 'the decision appears twice' : null);
+    if (reason) invalid.push({ decision: decision === undefined ? null : decision, reason });
+    if (isDecision(decision)) seen.add(decision);
+  };
+  set.forEach((e) => check(isObject(e) ? e.decision : undefined, entryProblem(e, repo)));
+  remove.forEach((n) => check(n, isDecision(n) ? null : 'decision is not a positive integer'));
+  return invalid;
+}
+
+// { set, remove } | { invalid: [{ decision, reason }] }.
+function validateInput(text, repo) {
+  const whole = (reason) => ({ invalid: [{ decision: null, reason }] });
+  let j;
+  try { j = JSON.parse(text); } catch { return whole('the file is not JSON'); }
+  if (!isObject(j)) return whole('the file is not a JSON object');
+  const { set = [], remove = [] } = j;
+  if (!Array.isArray(set) || !Array.isArray(remove)) return whole('set and remove must be arrays');
+  const extra = Object.keys(j).filter((k) => !INPUT_KEYS.includes(k)).map((k) => ({ decision: null, reason: `unknown key "${k}"` }));
+  const invalid = [...extra, ...entryErrors(set, remove, repo)];
+  return invalid.length ? { invalid } : { set, remove };
+}
+
+function writeCommand(run, o, emit) {
+  const fail = (reason, extra = {}) => { emit({ status: 'error', reason, written: false, ...extra }); return 1; };
+  const input = validateInput(o.input, o.repo);
+  if (input.invalid) return fail('invalid input', { invalid: input.invalid });
+  const dashboard = findDashboard(run, o.repo);
+  if (dashboard.error) return fail(dashboard.error);
+  if (dashboard.issue === null) { emit({ status: 'no-dashboard' }); return 0; }
+  if (!dashboard.access) { emit({ status: 'no-access' }); return 0; }
+  return fail('write is not implemented');
+}
+
 // --- cli -----------------------------------------------------------------------
+
+const VALUE_FLAGS = Object.freeze({ read: ['--repo'], write: ['--repo', '--file'] });
 
 function parseArgs(argv) {
   const cmd = argv[0];
-  if (cmd !== 'read') return { error: `usage: expected read, got: ${cmd === undefined ? '(nothing)' : cmd}` };
-  if (argv.length !== 3 || argv[1] !== '--repo') return { error: `usage: ${cmd} --repo <owner/name>` };
-  if (!/^[^/\s]+\/[^/\s]+$/.test(argv[2])) return { error: `usage: --repo must be owner/name, got: ${argv[2]}` };
-  return { cmd, repo: argv[2] };
+  if (cmd !== 'read' && cmd !== 'write') return { error: `usage: expected read or write, got: ${cmd === undefined ? '(nothing)' : cmd}` };
+  const values = {};
+  let dryRun = false;
+  for (let i = 1; i < argv.length; i++) {
+    const flag = argv[i];
+    if (flag === '--dry-run' && cmd === 'write') { dryRun = true; continue; }
+    if (!VALUE_FLAGS[cmd].includes(flag)) return { error: `usage: unknown argument: ${flag}` };
+    if (++i >= argv.length) return { error: `usage: ${flag} requires a value` };
+    values[flag.slice(2)] = argv[i];
+  }
+  const missing = VALUE_FLAGS[cmd].find((f) => values[f.slice(2)] === undefined);
+  if (missing) return { error: `usage: ${cmd} requires ${missing}` };
+  if (!/^[^/\s]+\/[^/\s]+$/.test(values.repo)) return { error: `usage: --repo must be owner/name, got: ${values.repo}` };
+  return { cmd, repo: values.repo, file: values.file, dryRun };
 }
 
 function main(argv, { gh, stdout, stderr } = {}) {
   const out = stdout || process.stdout;
+  const usage = (message) => { (stderr || process.stderr).write(message + '\n'); return 2; };
   const o = parseArgs(argv || []);
-  if (o.error) { (stderr || process.stderr).write(o.error + '\n'); return 2; }
+  if (o.error) return usage(o.error);
   const emit = (obj) => out.write(JSON.stringify(obj) + '\n');
-  return readCommand(gh || defaultGh, o, emit);
+  if (o.cmd === 'read') return readCommand(gh || defaultGh, o, emit);
+  let input;
+  try { input = fs.readFileSync(o.file, 'utf8'); } catch (e) { return usage(`usage: cannot read --file ${o.file}: ${e.message}`); }
+  return writeCommand(gh || defaultGh, { ...o, input }, emit);
 }
 
 module.exports = { main, parseArgs, linkProblem };

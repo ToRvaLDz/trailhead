@@ -183,7 +183,7 @@ const read = (t) => run(['read', '--repo', REPO], t);
 {
   let err = '';
   const t = makeTracker();
-  for (const argv of [[], ['nope'], ['read'], ['read', '--repo', 'x'], ['read', '--repo', REPO, '--dry-run'], ['write', '--repo', REPO]]) {
+  for (const argv of [[], ['nope'], ['read'], ['read', '--repo', 'x'], ['read', '--repo', REPO, '--dry-run'], ['write', '--repo', REPO], ['write', '--repo', REPO, '--file'], ['write', '--repo', REPO, '--file', '/no/such/file']]) {
     const r = run(argv, t);
     err += r.err;
     ok(`usage: ${argv.join(' ') || '(nothing)'} exits 2`, r.code === 2 && r.out === null && r.err.startsWith('usage:'));
@@ -233,6 +233,85 @@ for (const [name, permission, trusted] of [
   eq('trust: the others are listed as duplicates', r.out.duplicates, [commentUrl(20), commentUrl(30)]);
   eq('trust: the outsider is ignored', r.out.ignored, 1);
   eq('trust: one lookup per marked author', t.counts.permission, 2);
+}
+
+// --- input validation ------------------------------------------------------------
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'revisit-checks-test-'));
+let files = 0;
+function inputFile(value) {
+  const file = path.join(tmp, `in-${files++}.json`);
+  fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+  return file;
+}
+const write = (t, value, flags = [], extra = {}) => run(['write', '--repo', REPO, '--file', inputFile(value), ...flags], t, extra);
+const entry = (decision, extra = {}) => ({ decision, outcome: 'met', link: 'https://example.com/changelog', ...extra });
+const refused = (value) => {
+  const t = makeTracker();
+  const r = write(t, value);
+  return { ...r, clean: t.calls.length === 0, t };
+};
+for (const [name, link] of Object.entries({
+  'http': 'http://example.com/',
+  'no scheme': 'example.com/x',
+  'user info': 'https://user@example.com/',
+  'a port': 'https://example.com:8443/',
+  'the default port': 'https://example.com:443/',
+  'a space': 'https://example.com/a b',
+  'a tab': 'https://exa\tmple.com/',
+  'a newline': 'https://example.com/\n',
+  'a backtick': 'https://example.com/`x',
+  'an angle bracket': 'https://example.com/<x>',
+  'a backslash': 'https://example.com\\@localhost/',
+  'a control character': 'https://example.com/\u0001',
+  'too long': `https://example.com/${'a'.repeat(300)}`,
+  'IPv4': 'https://192.168.1.10/',
+  'decimal IPv4': 'https://2130706433/',
+  'hex IPv4': 'https://0x7f.1/',
+  'IPv6': 'https://[::1]/',
+  'localhost': 'https://localhost./',
+  'a single label': 'https://intranet/',
+  '.local': 'https://x.local./',
+  '.internal': 'https://x.internal/',
+  '.lan': 'https://x.lan/',
+  '.home.arpa': 'https://x.home.arpa/',
+  '.test': 'https://x.test/',
+  'the audited repo': 'https://github.com/o/r/releases',
+  'the audited repo by raw url': 'https://raw.githubusercontent.com/o/r/main/x',
+  'the audited repo by api url': 'https://api.github.com/repos/o/r.git',
+  'token': 'https://example.com/?token=1',
+  'key': 'https://example.com/?a=1&key=1',
+  'sig': 'https://example.com/?sig=1',
+  'a signature suffix': 'https://example.com/?X-Amz-Signature=1',
+  'auth': 'https://example.com/?auth=1',
+  'session': 'https://example.com/?my_session=1',
+  'code': 'https://example.com/?code=1',
+  'password': 'https://example.com/?Password=1',
+  'an encoded name': 'https://example.com/?access%5Ftoken=1',
+  'a fragment token': 'https://example.com/#access_token=1',
+})) {
+  const r = refused({ set: [entry(1, { link })] });
+  ok(`input: a link with ${name} is refused`, r.code === 1 && r.out.reason === 'invalid input' && r.out.written === false && r.out.invalid[0].decision === 1 && r.clean);
+}
+{
+  const r = refused({ set: [entry(0), entry(2, { outcome: 'maybe' }), entry(3, { note: 'x' }), { decision: 4, outcome: 'met' }, entry(5), entry(5), entry(6), 'x'], remove: [6, -1], extra: true });
+  eq('input: every bad entry is named at once', r.out.invalid.map((i) => i.decision), [null, 0, 2, 3, 4, 5, null, 6, -1]);
+  ok('input: nothing is read for a refused file', r.clean && r.code === 1);
+  for (const value of ['not json', '[]', 'null', { set: {} }, { remove: 'x' }]) {
+    const bad = refused(value);
+    ok(`input: ${JSON.stringify(value)} is invalid input`, bad.code === 1 && bad.out.reason === 'invalid input' && bad.out.invalid.length === 1 && bad.clean);
+  }
+  const twice = refused({ remove: [7, 7] });
+  ok('input: a decision twice in remove is refused', twice.out.invalid.length === 1 && twice.out.invalid[0].decision === 7);
+}
+for (const link of ['https://play.google.com/store/apps/details?id=com.example.app&hl=en', 'https://github.com/other/repo/releases', 'https://github.com/o/r2', 'https://docs.example.co.uk/a/b?version=2#section']) {
+  const r = write(makeTracker({ dashboards: [] }), { set: [entry(1, { link })] });
+  ok(`input: ${link} is accepted`, r.code === 0 && r.out.status === 'no-dashboard');
+}
+{
+  const t = makeTracker({ access: 'TRIAGE' });
+  const r = write(t, { set: [entry(1)] });
+  eq('write: no write access', r.out, { status: 'no-access' });
+  ok('write: no access is exit 0 and writes nothing', r.code === 0 && t.writes() === 0);
 }
 
 console.log(`revisit-checks.test.js: ${passed} checks passed`);
