@@ -119,7 +119,7 @@ function bracketClass(chars, open) {
     }
     return false;
   };
-  return { close: i, matches: (c) => has(c) !== negated };
+  return { close: i, members: [...body], matches: (c) => has(c) !== negated };
 }
 
 // Glob tokens: { star } or { matches(c), live }, `live` marking a real wildcard.
@@ -128,7 +128,7 @@ function globTokens(chars) {
   for (let i = 0; i < chars.length; i++) {
     const x = chars[i];
     const cls = isLive(x, '[') ? bracketClass(chars, i) : null;
-    if (cls) { tokens.push({ matches: cls.matches, live: true }); i = cls.close; }
+    if (cls) { tokens.push({ matches: cls.matches, members: cls.members, live: true }); i = cls.close; }
     else if (isLive(x, '*')) tokens.push({ star: true, live: true });
     else if (isLive(x, '?')) tokens.push({ matches: () => true, live: true });
     else { const c = x.c.toLowerCase(); tokens.push({ matches: (d) => d === c, literal: c }); }
@@ -156,7 +156,9 @@ function nextState(state, c) {
 const ALPHABET = [...new Set(`.envsecrets${TEMPLATE_WORDS.join('')}0_-`)];
 
 function canNameSecret(tokens, isSecretName) {
-  const alphabet = [...new Set([...ALPHABET, ...tokens.flatMap((t) => (t.literal ? [t.literal] : []))])];
+  // the pattern's own characters too, or a class (`[1-9]`) could match none of the alphabet
+  const own = tokens.flatMap((t) => t.members || (t.literal ? [t.literal] : []));
+  const alphabet = [...new Set([...ALPHABET, ...own])];
   const seen = new Set();
   const todo = [[0, '']];
   const visit = (at, state) => {

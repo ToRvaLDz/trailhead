@@ -16,7 +16,7 @@ const kind = (word, extra) => judge(word, extra)?.kind;
 
 // --- patterns ---
 for (const word of [
-  '.env*', 'app/.env*', '.ENV*', '.env??', '.env[.]local', '.env.[a-z]', '.env{,.local}', '.env.{local,example}',
+  '.env*', 'app/.env*', '.ENV*', '.env??', '.env[.]local', '.env.[a-z]', '.env[.][1-9]', '.env[.][!a-z]', '.env[.]q[7]', '.env{,.local}', '.env.{local,example}',
   '.env.{1..3}', '.env*example', '.env.example*', '.secrets*', '.secrets{,.bak}', '.env{,{.a,.b}}', '"app"/.env*',
   '".env"*', 'host:.env*', '@.env*', '.env{,.x}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', '{app,lib}/.env*',
 ]) ok(`pattern ${word}`, kind(word) === 'glob');

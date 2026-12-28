@@ -165,8 +165,8 @@
 // #455: a secret named without its literal name is blocked as unmodelled, never emulated
 // (lib/indirect-secret-names.js). glob-secret-name: an operand whose last segment starts with
 // `.env` / `.secrets`, goes on with an unquoted glob or brace group and can name a secret file
-// (not for `ls` / `find` operands). variable-secret-name: an operand that is exactly `$NAME` /
-// `${NAME}` of a name assigned such a value anywhere in the command. No value substitution,
+// (not for `ls` / `find` operands). variable-secret-name: an operand whose last segment is exactly
+// `$NAME` / `${NAME}` of a name assigned such a value anywhere in the command. No value substitution,
 // chaining or ordering.
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
@@ -641,10 +641,10 @@ function jqShortCluster(t, st) {
 }
 
 // Walks jq's arguments (verb excluded). Returns the secret token, null, or JQ_FALLBACK.
-function scanJqArgs(args, ex, names) {
+function scanJqArgs(args, ex, names, listed) { // #455: `listed` holds statement indices, verb included
   const st = { fromFile: false, programSeen: false, strings: false, optsEnded: false };
-  const indirect = (t) => !!indirectName(t, 'jq', names, true);
-  const secret = (t) => (isSecretPathArg(t) && !exemptAllows(ex, t, false)) || expansionSecret(t) || indirect(t);
+  const indirect = (t, k) => !!indirectName(t, 'jq', names, !listed.has(k + 1));
+  const secret = (t, k) => (isSecretPathArg(t) && !exemptAllows(ex, t, false)) || expansionSecret(t) || indirect(t, k);
   for (let i = 0; i < args.length; i++) {
     const t = stripTrailingPunct(args[i]);
     if (!t) continue;
@@ -660,7 +660,7 @@ function scanJqArgs(args, ex, names) {
       const glued = JQ_OUT_SEP_RE.test(t) ? '' : t.replace(/^(?:\d*|&)>>?\|?/, '');
       const target = glued || stripTrailingPunct(args[i + 1] || '');
       if (!glued) i++;
-      if (target && (isSecretPathArg(target) || indirect(target))) return target; // `jq . > .env` stays blocked
+      if (target && (isSecretPathArg(target) || indirect(target, i))) return target; // `jq . > .env` stays blocked
       continue;
     }
     if (/^\d*</.test(t)) return JQ_FALLBACK; // other input forms (`0<file`): generic walk
@@ -671,7 +671,7 @@ function scanJqArgs(args, ex, names) {
       if (t === '--args' || t === '--jsonargs') { st.strings = true; continue; }
       if (JQ_TWO_OPERAND.has(t) || JQ_FILE_OPERAND.has(t)) {
         if (i + 2 >= args.length) return JQ_FALLBACK; // missing operand
-        if (JQ_FILE_OPERAND.has(t) && secret(stripTrailingPunct(args[i + 2]))) return stripTrailingPunct(args[i + 2]);
+        if (JQ_FILE_OPERAND.has(t) && secret(stripTrailingPunct(args[i + 2]), i + 2)) return stripTrailingPunct(args[i + 2]);
         i += 2;
         continue;
       }
@@ -688,11 +688,11 @@ function scanJqArgs(args, ex, names) {
     }
     if (!st.programSeen) { // first positional: the program, read as a file only with -f
       st.programSeen = true;
-      if (st.fromFile && secret(t)) return t;
+      if (st.fromFile && secret(t, i)) return t;
       continue;
     }
     if (st.strings) continue; // after --args/--jsonargs: strings, not files
-    if (secret(t)) return t;
+    if (secret(t, i)) return t;
   }
   return null;
 }
@@ -1267,20 +1267,26 @@ function scanStatementForSecretPath(stmt, ctx, opts) {
   const ex = ctx && !ctx.cdSeen ? { cwd: ctx.cwd, bin } : null;
   const redirected = redirectReadHit(words, ex, verb, names); // #454: before the verb walks
   if (redirected) return tagExpansionHit(redirected, verb, names);
+  const listed = listingIndices(words); // #455
   if (SEARCH_VERBS.has(bin)) {
-    const matches = (t) => isSecretPathArg(t) || expansionSecret(t) || !!indirectName(t, verb, names, true);
-    return tagExpansionHit(scanArgsSkippingPattern(words.slice(1), SEARCH_VERB_CONFIG[bin], matches), verb, names);
+    const args = words.slice(1);
+    const walk = (list, matches) => scanArgsSkippingPattern(list, SEARCH_VERB_CONFIG[bin], matches);
+    // the walk gives no index, so the glob rule walks a copy with the `ls` / `find` operands blanked
+    const unlisted = args.map((w, k) => (listed.has(k + 1) && !w.startsWith('-') ? '_' : w));
+    const hit = walk(args, (t) => isSecretPathArg(t) || expansionSecret(t) || !!indirectName(t, verb, names, false))
+      || walk(unlisted, (t) => !!indirectName(t, verb, NO_NAMES, true)); // glob only
+    return tagExpansionHit(hit, verb, names);
   }
   // #381: jq has its own walk; an unknown form falls back to the generic walk below.
   if (bin === 'jq') {
-    const jqHit = scanJqArgs(words.slice(1), ex, names);
+    const jqHit = scanJqArgs(words.slice(1), ex, names, listed);
     if (jqHit !== JQ_FALLBACK) return tagExpansionHit(jqHit, verb, names);
   }
   // #180: docker/podman (incl. `docker compose` as a subcommand, and the
   // standalone docker-compose/podman-compose binaries) get --env-file's value
   // exempted; every other verb keeps today's behaviour unchanged.
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
-  const vars = { names, listed: listingIndices(words) };
+  const vars = { names, listed };
   const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, statementSkipIndices(bin, words, silent), ex, verb, vars), verb, names);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
