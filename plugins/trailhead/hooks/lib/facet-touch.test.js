@@ -515,6 +515,9 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   eq('removed: a patched line with the reason clears', pendingOf(noWye, [YES, 'Codebase: Wye patched (y.js: dropped with the module)']), []);
   eq('removed: a `moved by` line clears', pendingOf(noWye, [YES, 'Codebase: Wye moved by #5']), []);
 
+  t.set(bodyOf(wye(tip)));
+  const covered = save(JSON.stringify(run(argsOf(s, tip), t).json));
+  eq('removed: unflagged, stamp covering the floor, asks nothing', names(final(bodyOf(zed(s.c0)), ['none'], ['--before', covered]).json.pending), []);
   // the posted comment plus a supplemental one
   const posted = save(`Codebase: Alpha patched\n`);
   const supplement = (lines) => final(patched, lines, ['--before', before, '--comment-file', posted]);
@@ -575,14 +578,15 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
 // --- the line grammar, at the check -------------------------------------------------------
 {
   const spaced = 'dir/my notes (v2).md';
-  const s = emptyRepo({ 'x.js': '0\n', [spaced]: '0\n' });
-  const tip = commit(s.dir, { 'x.js': '1\n', [spaced]: '1\n' }, 'own', 395);
+  const s = emptyRepo({ 'x.js': '0\n', [spaced]: '0\n', 'dir/a': '0\n', 'dir/a: b': '0\n' });
+  const tip = commit(s.dir, { 'x.js': '1\n', [spaced]: '1\n', 'dir/a': '1\n', 'dir/a: b': '1\n' }, 'own', 395);
   const t = makeTracker(bodyOf(facet('Alpha', tip, ['x.js', 'dir'])));
   const pendingOf = (rest) => names(run(argsOf(s, tip, ['--comment-file', save(`Codebase: Alpha ${rest}\n`)]), t).json.pending);
   const full = `(${spaced}: a: b, c; d (e) f); x.js: same)`;
   for (const rest of [`restamped, no change ${full}`, `patched ${full}`, 'patched', 'restamped, no change (x.js: one reason)']) {
     eq(`grammar: accepted: ${rest}`, pendingOf(rest), []);
   }
+  eq('grammar: two known files at one position are refused', pendingOf('patched (dir/a: b: z)'), ['Alpha']);
   for (const rest of ['restamped, no change (nope.js: x)', 'restamped, no change (x.js: )', 'patched (x.js: a; x.js: b)', 'patched ()', 'patched (x.js: a', 'restamped, no change']) {
     eq(`grammar: refused: ${rest}`, pendingOf(rest), ['Alpha']);
   }
@@ -744,7 +748,7 @@ if (!signingKit) {
   commit(s.dir, { 'dir/x.js': 'x1\n' }, 'under a cited directory', 7);
   commit(s.dir, { 'lib/mv.js': null, 'lib/moved.js': 'lib/mv.js\n0\n', 'lib/del.js': null }, 'rename and delete', 7);
   commit(s.dir, { 'two.js': '2\n' }, 'two trailers', '#12\nRefs: #395');
-  commit(s.dir, { 'plain.js': 'p1\n' }, 'no trailer');
+  commit(s.dir, { 'plain.js': 'p1\n' }, 'no trailer, one line for two tickets', '#395, #12');
   mergeSide(s.dir, 'clean', { side: { 'side.js': 's\n' }, main: { 'other.js': 'o\n' }, refs: 395 });
   mergeSide(s.dir, 'own', { side: { 'o1.js': '1\n' }, main: { 'o2.js': '2\n' }, extra: { 'evil-own.js': 'resolved\n' }, refs: 395 });
   const tip = mergeSide(s.dir, 'out', { side: { 'o3.js': '3\n' }, main: { 'o4.js': '4\n' }, extra: { 'evil-out.js': 'resolved\n' } });
