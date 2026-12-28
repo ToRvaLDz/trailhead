@@ -136,7 +136,7 @@ Deterministic, no agent: read the body with `gh issue view <n> --json body -q .b
 
 Each facet also lists `problems`, which never change its status: `no-cites-line` (a stamped facet without a `Cites:` line, so the backtick fallback is in use), `too-many-cites` (more than 5 entries), `missing-cite:<path>` (a cited path absent at the stamp, or unsafe), `excluded-cite:<path>` (a cited README, CHANGELOG, docs or test file). An unstamped or unresolved facet gets only the path-only checks (`too-many-cites`, `excluded-cite`).
 
-A script failure is one line in the report and never blocks the audit or the marker. The flag is a hint, not a verdict: a facet citing a frequently edited file reads stale after any edit to it. `current` is not proof either: patching one line moves the stamp over the whole facet, so an earlier edit to another file it cites stops being flagged.
+A script failure is one line in the report and never blocks the audit or the marker. The flag is a hint, not a verdict: a facet citing a frequently edited file reads stale after any edit to it. `current` is not proof either: patching one line moves the stamp over the whole facet, so an earlier edit to another file it cites stops being flagged. Resolve now asks a reason for each earlier change before the stamp moves, so what remains is a weak reason, a stamp moved outside Resolve, or one from before this rule.
 
 ## 8. Report
 

@@ -83,6 +83,17 @@ ok('codebase-map technique mirrors the check', techniques.includes('trailhead-fa
 ok('substrate Codebase row mirrors the check', substrate.includes('trailhead-facet-touch.js check') && substrate.includes('`Codebase:` line'));
 const concepts = read(path.join(root, 'site/src/content/docs/docs/concepts.md'));
 ok('concepts names the facet check at Resolve', /Resolve checks the facets that cite the files a ticket touched/.test(concepts));
+ok('codebase-map: a date moves only with a reason per changed file', /before a facet's stamp moves, every other cited file changed since the old one needs a reason/i.test(techniques) && techniques.includes('`moved by #<n>`'));
+ok('substrate: the Codebase row states the reason rule', /before its stamp moves, every cited file changed since the old one needs a reason/.test(substrate));
+ok('concepts states the reason rule', /date moves only with a reason per changed file/.test(concepts));
+const facetStep = read(path.join(skills, 'trailhead-manage/references/auditing.md'));
+ok('auditing 7b: what remains after the reason rule', /Resolve now asks a reason for each earlier change/.test(facetStep) && ['weak reason', 'outside Resolve', 'before this rule'].every((w) => facetStep.includes(w)));
+const changelog = read(path.join(root, 'CHANGELOG.md'));
+ok('changelog: a Fixed entry under Unreleased', /^## Unreleased(?:(?!^## ).)*?\(#460\)/ms.test(changelog));
+for (const [f, pattern] of [
+  ['plugins/trailhead/skills/_shared/teamwork.md', /leaves the entry only on a run with `--comment-file`/],
+  ['site/src/content/docs/docs/hooks.md', /`check --comment-file`, before closing: a plain check clears nothing/],
+]) ok(`${f}: only a check of the comment clears`, pattern.test(read(path.join(root, f))));
 for (const f of ['plugins/trailhead/skills/trailhead-work/references/ticket-engines.md', 'plugins/trailhead/skills/_shared/techniques/codebase-map.md', 'plugins/trailhead/skills/_shared/substrate.md', 'site/src/content/docs/docs/concepts.md']) {
   ok(`${f}: no em-dash`, !read(path.join(root, f)).includes('\u2014'));
 }
