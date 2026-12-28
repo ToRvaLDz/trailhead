@@ -138,7 +138,6 @@ node $T/trailhead-claim-lock.js release --ticket ${n} --repo $G`;
   ]) ok(`a check of the comment passes, whatever its result: ${cmd}`, ev(cmd, r) === null);
   seed(r);
   ok('a clean record passes with no lookup', ev('gh issue close 12', r) === null && calls.length === 0);
-  seed(r, ['Architecture', 'Stack']);
   seed(r, [], [r.base]);
   const stale = ev('gh issue close 12', r);
   ok('a record missing a commit -> block as older', code(stale) === 'FACET_CHECK_STALE' && /older than/.test(reason(stale)));
