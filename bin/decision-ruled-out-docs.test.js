@@ -116,6 +116,9 @@ ok('lookup: no offer with no condition left after the questions', /after the que
 ok('lookup: an unregistered agent is offered as this session', /"this session" on an inline route or when no agent is registered/.test(lookup));
 ok('lookup: a failed write says what may already be recorded', /may already hold results \(`written:true`\) and name the `missing` decisions/.test(lookup));
 ok('revisit pass: malformed and ignored are reported', /report non-zero `malformed` and `ignored`/.test(pass));
+ok('lookup: a starting link comes from a trusted comment only', /its line is in a comment whose author association/.test(lookup) && !/decision's body/.test(lookup));
+ok('lookup: moved conditions show the updated counts, offer or not', /show the five updated counts with the offer, or on their own when no offer is made/.test(lookup));
+ok('lookup: a partly public condition is asked on its public part only', /partly public condition the question asks only about its public part/.test(lookup));
 ok('lookup: a `[map]` audit covers its own decisions', /A `\[map\]` audit covers that map's decisions only/.test(lookup));
 ok('lookup: offered whatever was last checked', /whatever was last checked/.test(lookup));
 ok('revisit pass: a recorded "met" settles a candidate', /a recorded "met" settles it/.test(pass));
