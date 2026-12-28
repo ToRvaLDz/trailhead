@@ -77,137 +77,17 @@ const SILENT_VERBS = new Map([
   ['chmod', chmodOperands],
 ]);
 
-// --- name printers (print names, never content) ----------------------------------
-
-const LS_LETTERS = 'aAlh1dFtrSRGgoisnpqQmxCkucUXvfBbNHLZ';
-const LS_LONG = new Set([
-  '--all', '--almost-all', '--directory', '--human-readable', '--si', '--inode', '--size', '--reverse', '--recursive',
-  '--classify', '--group-directories-first', '--no-group', '--numeric-uid-gid', '--full-time', '--literal',
-  '--quote-name', '--dereference', '--color', '--color=auto', '--color=always', '--color=never',
-]);
-const STAT_LONG = new Set(['--dereference', '--file-system', '--terse']);
-const statOperands = (args) => plainOperands(args.filter((a) => !/^--(format|printf)=/.test(a.text)), 'Lft', STAT_LONG);
-
-const FIND_NAME_TESTS = new Set(['-name', '-iname', '-path', '-ipath']); // their value is only a name
-const FIND_VALUED = new Set(['-type', '-maxdepth', '-mindepth']);
-const FIND_BARE = new Set(['-not', '!', '-o', '-a', '-print', '-print0', '-prune']);
-
-// Start points, then predicates from the closed set.
-function findOperands(args) {
-  const operands = [];
-  let predicates = false;
-  for (let i = 0; i < args.length; i++) {
-    const { text } = args[i];
-    if (FIND_NAME_TESTS.has(text)) {
-      if (args[i + 1]) operands.push(args[i + 1]);
-      i++;
-    } else if (FIND_VALUED.has(text)) i++;
-    else if (!FIND_BARE.has(text)) {
-      if (predicates || isOption(text) || text === '(') return null;
-      operands.push(args[i]);
-      continue;
-    }
-    predicates = true;
-  }
-  return operands;
-}
-
-// echo / printf: every word that does not start with `-` is text.
-const textOperands = (letters) => (args) => (
-  args.some((a) => isOption(a.text) && !listed(a.text, letters, new Set())) ? null : args.filter((a) => !isOption(a.text))
-);
-
-const GIT_STATUS_LONG = new Set(['--short', '--branch', '--porcelain', '--ignored']);
-const GIT_DIFF_FLAGS = new Set(['--stat', '--name-only', '--name-status', '--cached', '--staged', '--quiet']);
-const GIT_LOG_FLAGS = new Set(['--oneline', '-i', '--all', '--stat', '--name-only']);
-
-function gitDiffOperands(args) {
-  const end = args.findIndex((a) => a.text === '--');
-  const options = (end === -1 ? args : args.slice(0, end)).filter((a) => isOption(a.text));
-  if (options.some((a) => !GIT_DIFF_FLAGS.has(a.text))) return null;
-  if (!options.some((a) => a.text === '--stat' || a.text === '--name-only')) return null;
-  // a `<rev>:<path>` operand names a blob: it stays judged
-  return args.filter((a) => !isOption(a.text) && a.text !== '--' && !a.text.includes(':'));
-}
-
-// git log: only the `--grep=` word is exempt; a pathspec stays judged.
-function gitLogOperands(args) {
-  const greps = [];
-  for (let i = 0; i < args.length; i++) {
-    const { text } = args[i];
-    if (text === '--') break;
-    if (text.startsWith('--grep=')) greps.push(args[i]);
-    else if (text === '-n' && /^\d+$/.test(args[i + 1] ? args[i + 1].text : '')) i++;
-    else if (isOption(text) && !GIT_LOG_FLAGS.has(text) && !/^-n?\d+$/.test(text)) return null;
-  }
-  return greps;
-}
-
-const GIT_PRINTERS = new Map([
-  ['status', (args) => plainOperands(args, 'sbz', GIT_STATUS_LONG)],
-  ['diff', gitDiffOperands],
-  ['log', gitLogOperands],
-]);
-
-// A word that may turn into further words, so into options: an expansion or a glob.
-const unstable = (word) => word.replace(SINGLE_QUOTED_RE, '').includes('$') || /[*?[{]/.test(bare(word).replace(/^\[\[?$/, ''));
-
-// Past git's `-C <dir>` / `--no-pager` / `-P` (any other global withdraws) to the subcommand.
-function gitOperands(args) {
-  let k = 0;
-  while (k < args.length && ['-C', '--no-pager', '-P'].includes(args[k].text)) {
-    if (args[k].text !== '-C') { k++; continue; }
-    const dir = args[k + 1];
-    if (!dir || (unstable(dir.word) && !/^"[^"]*"$/.test(dir.word))) return null;
-    k += 2;
-  }
-  const operandsOf = args[k] && GIT_PRINTERS.get(args[k].text);
-  const rest = args.slice(k + 1);
-  return operandsOf && !rest.some((a) => unstable(a.word)) ? operandsOf(rest) : null;
-}
-
-const PRINTER_VERBS = new Map([
-  ['ls', (args) => plainOperands(args, LS_LETTERS, LS_LONG)],
-  ['stat', statOperands],
-  ['find', (args) => (args.some((a) => unstable(a.word)) ? null : findOperands(args))],
-  ['echo', textOperands('neE')],
-  ['printf', textOperands('')],
-  ['git', gitOperands],
-]);
-
-// The only files `echo` / `printf` may write the printed name to: they list names to leave out.
-const IGNORE_FILES = new Set(['.gitignore', '.dockerignore', '.npmignore']);
-
-function harmlessTarget(target, verb) {
-  if (target === '/dev/null') return true;
-  if ((verb !== 'echo' && verb !== 'printf') || /[<>]/.test(target)) return false;
-  return IGNORE_FILES.has(target.slice(target.lastIndexOf('/') + 1)) || /(^|\/)\.git\/info\/exclude$/.test(target);
-}
-
 // --- command context -------------------------------------------------------------
 
 // A later word that reads the previous command's last argument, directly or indirectly.
 const LAST_ARG_RE = /\$_|\$\{(?:#?_|!|\()|\b(?:declare|local|typeset)\s+-[A-Za-z]*n/;
 // A silent verb redefined in the same command is not that verb any more.
-const REDEFINED_RE = /(?:^|[\s;&|(){}])(?:test|rm|touch|chmod)\s*\(\s*\)|\b(?:function|alias)\s+(?:test|rm|touch|chmod)\b|\bhash\s+-p|\bBASH_(?:ALIASES|CMDS)\b/;
-
-// Something that could hand a printed name to another command: a pipe, a substitution, a redirect
-// of an enclosing group or compound, an `exec` redirect (also spelled `\exec` or `"exec"`), `xargs`
-// (it can read the names back from an ignore file), a `PATH` change (another binary under the
-// printer's name) or a function / alias definition.
-const FEEDS_RE = /`|\$\(|<\(|>\(|=\(|\bxargs\b|\bPATH\+?=/;
-const OUTER_REDIRECT_RE = /(?:\}|\)|\bfi|\bdone|\besac)\s*(?:\d*|&|\{\w+\})[<>]/;
-const EXEC_REDIRECT_RE = /(?:^|[\s;&(){}])exec\b[^;\n]*[<>]/;
-const DEFINITION_RE = /\(\s*\)\s*[{(]|(?:^|[\s;&|(){}])(?:function|alias)\s/;
-const feeds = (text) => text.replace(/\|\|/g, '').includes('|')
-  || [FEEDS_RE, OUTER_REDIRECT_RE, DEFINITION_RE].some((re) => re.test(text))
-  || EXEC_REDIRECT_RE.test(text.replace(/[\\"']/g, ''));
+const REDEFINED_RE = /(?:^|[\s;&|(){}])(?:test|rm|touch|chmod)\s*\(\s*\)|\b(?:function|alias)\s+(?:test|rm|touch|chmod)\b/;
 
 // What the whole command allows. Read off the raw text, quotes included (fail closed).
 function commandContext(command) {
   const text = String(command).replace(/\\\n/g, '');
-  const silent = !LAST_ARG_RE.test(text) && !REDEFINED_RE.test(text);
-  return { silent, printers: silent && !feeds(text) };
+  return { silent: !LAST_ARG_RE.test(text) && !REDEFINED_RE.test(text) };
 }
 
 // --- redirections ------------------------------------------------------------
@@ -234,26 +114,16 @@ function splitArguments(words, from, unquote) {
 
 // --- entry point -----------------------------------------------------------------
 
-// The operand finder for `verb` in this scope, or undefined. Printers need the command as typed
-// (`scope.top`) and a command that feeds nothing.
-function finderFor(verb, scope) {
-  const silent = SILENT_VERBS.get(verb);
-  if (silent) return { operandsOf: silent, printer: false };
-  const printer = scope.top && scope.printers ? PRINTER_VERBS.get(verb) : undefined;
-  return printer && { operandsOf: printer, printer: true };
-}
-
 // The indices of `words` (one statement, verb included) that hold a name only.
-// `scope` = commandContext() of the whole command plus `top`; `unquote` = the guard's shell unquoting.
+// `scope` = commandContext() of the whole command; `unquote` = the guard's shell unquoting.
 function nameOnlyPositions(words, scope, unquote) {
   const none = new Set();
   if (!scope.silent || words.some((w) => w.includes('<'))) return none;
   let verb = 0;
   while (verb < words.length && LEADING_KEYWORDS.has(words[verb])) verb++;
-  const finder = finderFor(words[verb], scope);
-  const parsed = finder && splitArguments(words, verb + 1, unquote);
-  if (!parsed || (finder.printer && !parsed.targets.every((t) => harmlessTarget(t, words[verb])))) return none;
-  const operands = finder.operandsOf(parsed.args);
+  const operandsOf = SILENT_VERBS.get(words[verb]);
+  const parsed = operandsOf && splitArguments(words, verb + 1, unquote);
+  const operands = parsed && operandsOf(parsed.args);
   if (!operands) return none;
   return new Set(operands.filter((a) => skippable(a.word)).map((a) => a.index));
 }
