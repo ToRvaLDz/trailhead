@@ -8,12 +8,12 @@
     "debug": "claude-sonnet-5-6",
     "codebase-map": "claude-haiku-5-5",
     "codex": {
-      "plan": { "model": "gpt-5.6-sol", "effort": "high" },
-      "execute": { "model": "gpt-5.6-terra", "effort": "medium" },
-      "research": { "model": "gpt-5.6-terra", "effort": "medium" },
-      "review": { "model": "gpt-5.6-terra", "effort": "medium" },
-      "debug": { "model": "gpt-5.6-terra", "effort": "medium" },
-      "verify": { "model": "gpt-5.6-terra", "effort": "medium" },
+      "plan": { "model": "gpt-6.1-sol", "effort": "high" },
+      "execute": { "model": "gpt-6.1-terra", "effort": "medium" },
+      "research": { "model": "gpt-6.1-terra", "effort": "medium" },
+      "review": { "model": "gpt-6.1-terra", "effort": "medium" },
+      "debug": { "model": "gpt-6.1-terra", "effort": "medium" },
+      "verify": { "model": "gpt-6.1-terra", "effort": "medium" },
       "codebase-map": { "model": "gpt-5.6-luna", "effort": "low" }
     }
   },
