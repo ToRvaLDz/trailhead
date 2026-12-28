@@ -250,6 +250,18 @@ const refused = (value) => {
   const r = write(t, value);
   return { ...r, clean: t.calls.length === 0, t };
 };
+const REASONS = [
+  [['http', 'no scheme'], /not an https URL/],
+  [['user info'], /user info/],
+  [['a port', 'the default port'], /names a port/],
+  [['a space', 'a tab', 'a newline', 'a backtick', 'an angle bracket', 'a backslash', 'a backslash in the path', 'a control character'], /holds whitespace, a backtick/],
+  [['too long'], /longer than 300/],
+  [['IPv4', 'decimal IPv4', 'hex IPv4', 'IPv6'], /IP address/],
+  [['localhost', 'a single label'], /not a public DNS name/],
+  [['.local', '.internal', '.lan', '.home.arpa', '.test'], /host is private/],
+  [['the audited repo', 'the audited repo on www', 'the audited repo by raw url', 'the audited repo by api url'], /audited repository/],
+  [['token', 'key', 'sig', 'a signature suffix', 'auth', 'session', 'code', 'password', 'an encoded name', 'a fragment token'], /looks like a credential/],
+];
 for (const [name, link] of Object.entries({
   'http': 'http://example.com/',
   'no scheme': 'example.com/x',
@@ -262,6 +274,8 @@ for (const [name, link] of Object.entries({
   'a backtick': 'https://example.com/`x',
   'an angle bracket': 'https://example.com/<x>',
   'a backslash': 'https://example.com\\@localhost/',
+  'a backslash in the path': 'https://example.com/a\\b',
+  'the audited repo on www': 'https://www.github.com/o/r/releases',
   'a control character': 'https://example.com/\u0001',
   'too long': `https://example.com/${'a'.repeat(300)}`,
   'IPv4': 'https://192.168.1.10/',
@@ -291,6 +305,7 @@ for (const [name, link] of Object.entries({
 })) {
   const r = refused({ set: [entry(1, { link })] });
   ok(`input: a link with ${name} is refused`, r.code === 1 && r.out.reason === 'invalid input' && r.out.written === false && r.out.invalid[0].decision === 1 && r.clean);
+  ok(`input: a link with ${name} says why`, REASONS.find(([names]) => names.includes(name))[1].test(r.out.invalid[0].reason));
 }
 {
   const r = refused({ set: [entry(0), entry(2, { outcome: 'maybe' }), entry(3, { note: 'x' }), { decision: 4, outcome: 'met' }, entry(5), entry(5), entry(6), 'x'], remove: [6, -1], extra: true });
