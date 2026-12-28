@@ -49,6 +49,29 @@ for (const section of ['## `build`', '## `bug`']) {
   ok(`${section}: keeps the patch clause`, /patch (?:just )?the affected facet/.test(line));
 }
 
+// #460: nothing is patched before the first check, and every changed cited file has a reason.
+const gateOf = (block) => block.slice(block.indexOf('   - **Codebase facet check'), block.indexOf('   - When a structural event'));
+for (const [i, name] of ['build', 'bug'].entries()) {
+  const block = (rawEngines.match(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm) || [])[i] || '';
+  const gate = gateOf(block);
+  const at = (text) => block.indexOf(text);
+  ok(`${name}: the gate order line`, block.split('\n')[0].includes('codebase facet check (first run), codebase facet patch or restamp, codebase facet re-check'));
+  ok(`${name}: the first check comes before the patch bullet`, at('**Codebase facet check') > 0 && at('**Codebase facet check') < at('materially altered the codebase'));
+  ok(`${name}: never patch before the first check, which lists the files`, /Never patch or restamp a facet before it/.test(gate) && ['`baseline`', '`reasons`', '`onPatch`', '`onRestamp`'].every((w) => gate.includes(w)));
+  for (const form of ['patched (<file>: <why>; <file>: <why>)', 'restamped, no change (<file>: <why>; <file>: <why>)', 'moved by #<n>', 'moved by <owner>/<name>#<n>']) {
+    ok(`${name}: line form ${form}`, gate.includes(`\`Codebase: <facet> ${form}\``));
+  }
+  ok(`${name}: the re-check repeats both flags`, gate.includes('with the same `--before` and `--comment-file`'));
+  ok(`${name}: the supplement passes both comment files`, gate.includes('--comment-file <posted> --comment-file <supplement>'));
+  ok(`${name}: a lost JSON leaves the earlier changes to a look by hand`, /Lost saved JSON[^\n]*`--comment-file` alone[^\n]*by hand/.test(gate));
+  ok(`${name}: pending is read, an exit status is no verdict`, /exit status is not a verdict/.test(gate) && /read `pending` in its output/.test(gate));
+  ok(`${name}: by hand, the union of the cites`, /old or the new `Cites:` line/.test(gate) && gate.includes('git -C <working-root> log --no-show-signature --remerge-diff --format=%H --name-only --no-renames <old stamp>..<new stamp>'));
+  ok(`${name}: by hand, the ticket's unmerged commits`, /ticket's commits not yet in the old stamp/.test(gate));
+  ok(`${name}: a renamed facet is accounted for under its old name`, /renamed or removed facet\*\* is accounted for under its old name/.test(gate));
+}
+const gates = (rawEngines.match(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm) || []).map((b) => gateOf(b).split('\n').filter((l) => !l.includes('materially altered the codebase')).join('\n'));
+ok('build and bug state this gate with the same words', gates.length === 2 && gates[0] === gates[1]);
+
 // #459: a session reading a step cut at a few thousand characters must lose no part of it.
 const resolveBlocks = rawEngines.match(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm) || [];
 ok('build and bug Resolve steps are blocks of gate sub-bullets', resolveBlocks.length === 2 && resolveBlocks.every((x) => x.split('\n').length > 10));
