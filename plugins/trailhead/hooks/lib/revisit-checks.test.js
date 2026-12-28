@@ -191,4 +191,48 @@ const read = (t) => run(['read', '--repo', REPO], t);
   ok('usage: no gh call', t.calls.length === 0);
 }
 
+// --- trust ---------------------------------------------------------------------
+const WRITER = { permission: 'write', role_name: 'write' };
+const only = (author, extra = {}) => makeTracker({ comments: [comment(1, bodyOf(rec(1)), { author })], ...extra });
+for (const [name, permission, trusted] of [
+  ['admin', { permission: 'admin', role_name: 'admin' }, true],
+  ['write', WRITER, true],
+  ['maintain', { permission: 'write', role_name: 'maintain' }, true],
+  ['the maintain role alone', { permission: 'read', role_name: 'maintain' }, true],
+  ['triage', { permission: 'read', role_name: 'triage' }, false],
+  ['read', { permission: 'read', role_name: 'read' }, false],
+]) {
+  const r = read(only('bob', { permissions: { bob: permission } }));
+  ok(`trust: ${name} is ${trusted ? '' : 'not '}trusted`, r.code === 0 && (r.out.comment !== null) === trusted && r.out.ignored === (trusted ? 0 : 1));
+}
+{
+  const gone = read(only('ghost'));
+  ok('trust: a 404 author is skipped and counted', gone.code === 0 && gone.out.comment === null && gone.out.ignored === 1 && gone.out.entries.length === 0);
+  const t = only(null);
+  const deleted = read(t);
+  ok('trust: a deleted author is untrusted, with no lookup', deleted.out.ignored === 1 && !t.kinds.includes('permission'));
+  const failed = read(only('bob', { override: { permission: () => http(403, 'Forbidden') } }));
+  ok('trust: any other lookup failure is an error', failed.code === 1 && failed.out.status === 'error');
+  const junk = read(only('bob', { override: { permission: () => res('nope') } }));
+  ok('trust: an unparseable permission answer is an error', junk.code === 1);
+  ok('trust: the viewer needs write access too', read(only('me', { access: 'READ' })).out.ignored === 1);
+}
+{
+  const t = makeTracker({
+    permissions: { bob: WRITER },
+    comments: [
+      comment(30, bodyOf(rec(3)), { createdAt: '2026-12-03T00:00:00Z' }),
+      comment(20, bodyOf(rec(2)), { createdAt: '2026-12-02T00:00:00Z', author: 'bob' }),
+      comment(10, bodyOf(rec(1)), { createdAt: '2026-12-02T00:00:00Z', author: 'bob' }),
+      comment(5, bodyOf(rec(9)), { createdAt: '2026-12-01T00:00:00Z', author: 'eve' }),
+      comment(6, 'unmarked', { author: 'mallory' }),
+    ],
+  });
+  const r = read(t);
+  eq('trust: the oldest trusted comment wins, then the lowest id', [r.out.comment, r.out.entries[0].decision], [commentUrl(10), 1]);
+  eq('trust: the others are listed as duplicates', r.out.duplicates, [commentUrl(20), commentUrl(30)]);
+  eq('trust: the outsider is ignored', r.out.ignored, 1);
+  eq('trust: one lookup per marked author', t.counts.permission, 2);
+}
+
 console.log(`revisit-checks.test.js: ${passed} checks passed`);

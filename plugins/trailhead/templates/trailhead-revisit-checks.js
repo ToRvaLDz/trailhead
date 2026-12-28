@@ -39,6 +39,7 @@ const DASHBOARD_QUERY = 'query($owner:String!,$name:String!,$label:String!){repo
 const COMMENTS_QUERY = 'query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){issue(number:$number){comments(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{fullDatabaseId url body createdAt viewerDidAuthor author{login}}}}}}';
 
 const firstLine = (s) => String(s || '').split('\n').find((l) => l.trim()) || '';
+const isNotFound = (r) => /HTTP 404|"status":\s*"404"/.test(`${r.stderr}\n${r.stdout}`);
 const stripCr = (line) => line.replace(/\r?\n$/, '').replace(/\r$/, '');
 
 function defaultGh(args) {
@@ -174,13 +175,47 @@ function listComments(run, repo, issue) {
   return { error: `incomplete read: more than ${MAX_PAGES} pages of comments` };
 }
 
+// Does `login` hold write access? { trusted } | { error }. A 404 is an answer (no such
+// user); any other failure is not, or a second comment would be posted over a real one.
+// hasWrite in trailhead-capture.js is not reused: it reads a failure as "no access".
+function writerLookup(run, repo, login) {
+  const r = run(['api', `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`]);
+  if (r.status !== 0) {
+    if (isNotFound(r)) return { trusted: false };
+    return { error: `permission lookup for ${login} failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
+  }
+  let j;
+  try { j = JSON.parse(r.stdout); } catch { return { error: `permission lookup for ${login} returned unparseable JSON` }; }
+  if (!j || typeof j.permission !== 'string') return { error: `permission lookup for ${login} returned no permission` };
+  return { trusted: ['admin', 'write'].includes(j.permission) || j.role_name === 'maintain' };
+}
+
+// The trusted comments among the marked ones: { trusted } | { error }.
+function trustedOnly(run, repo, marked, viewerHasAccess) {
+  const byLogin = new Map();
+  const trusted = [];
+  for (const c of marked) {
+    if (c.mine && viewerHasAccess) { trusted.push(c); continue; }
+    if (c.mine || c.login === null) continue;
+    if (!byLogin.has(c.login)) byLogin.set(c.login, writerLookup(run, repo, c.login));
+    const answer = byLogin.get(c.login);
+    if (answer.error) return answer;
+    if (answer.trusted) trusted.push(c);
+  }
+  return { trusted };
+}
+
+const oldestFirst = (a, b) => a.createdAt.localeCompare(b.createdAt) || (BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+
 // The marked comments that count: { comment, duplicates, ignored } | { error }.
 function findRecord(run, repo, dashboard) {
   const listed = listComments(run, repo, dashboard.issue);
   if (listed.error) return listed;
   const marked = listed.comments.filter((c) => isMarked(c.body));
-  const trusted = marked.filter((c) => c.mine && dashboard.access);
-  return { comment: trusted[0] || null, duplicates: trusted.slice(1).map((c) => c.url), ignored: marked.length - trusted.length };
+  const checked = trustedOnly(run, repo, marked, dashboard.access);
+  if (checked.error) return checked;
+  const [first, ...rest] = [...checked.trusted].sort(oldestFirst);
+  return { comment: first || null, duplicates: rest.map((c) => c.url), ignored: marked.length - checked.trusted.length };
 }
 
 // --- commands ------------------------------------------------------------------
