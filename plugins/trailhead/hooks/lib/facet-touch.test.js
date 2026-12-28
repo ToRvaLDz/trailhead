@@ -455,6 +455,7 @@ if (!signingKit) {
   eq('signed check: commits are the bare shas of the Refs set', onRun.json.commits, [G.c1, G.c3]);
   eq('signed check: same touched set as with the setting off', onRun.json.touched, offRun.json.touched);
   eq('signed check: same flagged facets as with the setting off', names(onRun.json.flagged), names(offRun.json.flagged));
+  eq('signed check: same reasons as with the setting off', onRun.json.reasons, offRun.json.reasons);
   eq('signed check: flagged are Alpha and Renamed', names(onRun.json.flagged), ['Alpha', 'Renamed']);
 }
 
@@ -504,6 +505,79 @@ if (!signingKit) {
   eq('record: a failed write keeps the exit code', failed.code, 0);
   eq('record: a failed write keeps the result', rest, clean);
   ok('record: a failed write adds a warnings entry', warnings.length === 1 && /facet-check\.json/.test(warnings[0]));
+}
+
+// --- #460: fixtures of the reason rule --------------------------------------------------
+function emptyRepo(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-facet-touch-test-'));
+  tmpDirs.push(dir);
+  git(dir, ['init', '-q', '-b', 'main']);
+  return { dir, c0: commit(dir, files, 'base') };
+}
+// A merge of a side branch holding `side` files into main after `main` files; `extra` is
+// written into the merge commit itself (a change neither parent made).
+function mergeSide(dir, branch, { side, main, extra = {}, refs }) {
+  git(dir, ['checkout', '-q', '-b', branch]);
+  commit(dir, side, `side ${branch}`, 7);
+  git(dir, ['checkout', '-q', 'main']);
+  commit(dir, main, `main ${branch}`);
+  git(dir, ['merge', '-q', '--no-ff', '--no-commit', branch]);
+  return commit(dir, extra, `merge ${branch}`, refs);
+}
+const argsOf = (s, floor, extra = []) => ['check', '--repo', s.dir, '--ticket', '395', '--issue', '5', '--floor', floor, ...extra];
+const reasonsOf = (json, name) => (json.reasons || []).find((r) => r.name === name);
+
+// --- check: own and outside changes are told apart by commit ----------------------------
+{
+  const s = emptyRepo(Object.fromEntries(['src/a.js', 'src/both.js', 'dir/x.js', 'dir/y.js', 'lib/mv.js', 'lib/del.js', 'two.js', 'plain.js', 'evil-own.js', 'evil-out.js'].map((f) => [f, `${f}\n0\n`])));
+  commit(s.dir, { 'src/a.js': 'a1\n', 'src/both.js': 'own\n' }, 'own work', 395);
+  commit(s.dir, {}, 'an empty commit');
+  commit(s.dir, { 'src/both.js': 'outside\n' }, 'outside, same file');
+  commit(s.dir, { 'dir/x.js': 'x1\n' }, 'under a cited directory', 7);
+  commit(s.dir, { 'lib/mv.js': null, 'lib/moved.js': 'lib/mv.js\n0\n', 'lib/del.js': null }, 'rename and delete', 7);
+  commit(s.dir, { 'two.js': '2\n' }, 'two trailers', '#12\nRefs: #395');
+  commit(s.dir, { 'plain.js': 'p1\n' }, 'no trailer');
+  mergeSide(s.dir, 'clean', { side: { 'side.js': 's\n' }, main: { 'other.js': 'o\n' }, refs: 395 });
+  mergeSide(s.dir, 'own', { side: { 'o1.js': '1\n' }, main: { 'o2.js': '2\n' }, extra: { 'evil-own.js': 'resolved\n' }, refs: 395 });
+  const tip = mergeSide(s.dir, 'out', { side: { 'o3.js': '3\n' }, main: { 'o4.js': '4\n' }, extra: { 'evil-out.js': 'resolved\n' } });
+  const cites = ['src/a.js', 'src/both.js', 'dir', 'lib/mv.js', 'lib/moved.js', 'lib/del.js', 'two.js', 'plain.js', 'side.js', 'other.js', 'evil-own.js', 'evil-out.js'];
+  const t = makeTracker(bodyOf(facet('All', s.c0, cites), facet('Quiet', s.c0, ['dir/y.js']), facet('NoStamp', null, ['two.js'])));
+  const r = run(argsOf(s, tip), t);
+  eq('baseline: every facet with its stamp and cited paths', r.json.baseline.map((b) => [b.name, b.stamp, b.citedPaths]), [['All', s.c0, cites], ['Quiet', s.c0, ['dir/y.js']], ['NoStamp', null, ['two.js']]]);
+  ok('baseline: carries the text hash', r.json.baseline[0].textHash === r.json.flagged[0].textHash);
+  const outside = ['dir/x.js', 'evil-out.js', 'lib/del.js', 'lib/moved.js', 'lib/mv.js', 'other.js', 'plain.js', 'side.js', 'src/both.js'];
+  eq('split: a patch is asked the files of commits outside the ticket', reasonsOf(r.json, 'All').onPatch, outside);
+  eq('split: a restamp is asked every changed file', reasonsOf(r.json, 'All').onRestamp, [...outside, 'evil-own.js', 'src/a.js', 'two.js'].sort());
+  eq('reasons: says whether the facet is flagged, skips a facet with nothing to say', [reasonsOf(r.json, 'All').flagged, reasonsOf(r.json, 'Quiet')], [true, undefined]);
+  eq('uncompared: an unstamped facet', r.json.uncompared, [{ name: 'NoStamp', reason: 'unstamped' }]);
+  eq('first check: nothing is written to the tracker', [t.writes.length, t.edits], [0, 0]);
+}
+
+// --- check: a fork-point floor, the ticket's commits not merged yet ----------------------
+{
+  const s = emptyRepo({ 'x.js': 'x0\n', 'y.js': 'y0\n' });
+  const fork = commit(s.dir, { 'n.js': 'n\n' }, 'fork point');
+  git(s.dir, ['checkout', '-q', '-b', 'ticket']);
+  commit(s.dir, { 'x.js': 'x1\n' }, 'own x', 395);
+  commit(s.dir, { 'y.js': 'y1\n' }, 'own y', 395);
+  for (const [label, stamp] of [['behind the fork point', s.c0], ['at the fork point', fork]]) {
+    const r = run(argsOf(s, fork), makeTracker(bodyOf(facet('Alpha', stamp, ['x.js', 'y.js']))));
+    eq(`fork point, stamp ${label}: the first check forecasts both files`, reasonsOf(r.json, 'Alpha'), { name: 'Alpha', flagged: true, onPatch: [], onRestamp: ['x.js', 'y.js'] });
+  }
+}
+
+// --- check: an old stamp that cannot be compared never blocks ----------------------------
+{
+  const s = emptyRepo({ 'x.js': 'x0\n' });
+  git(s.dir, ['checkout', '-q', '-b', 'side']);
+  const side = commit(s.dir, { 'side.js': 's\n' }, 'side only');
+  git(s.dir, ['checkout', '-q', 'main']);
+  const tip = commit(s.dir, { 'x.js': 'x1\n' }, 'own', 395);
+  const t = makeTracker(bodyOf(facet('None', null, ['x.js']), facet('Unknown', 'deadbee', ['x.js']), facet('Side', side, ['x.js'])));
+  const r = run(argsOf(s, tip), t);
+  eq('uncompared: missing, unknown, not an ancestor', r.json.uncompared.map((u) => `${u.name}:${u.reason}`), ['None:unstamped', 'Unknown:unknown', 'Side:not-ancestor']);
+  eq('uncompared: no file is asked for', r.json.reasons, []);
+  ok('uncompared: the audit line names them', /cannot be compared/.test(r.json.audit) && /Side: not-ancestor/.test(r.json.audit));
 }
 
 for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });

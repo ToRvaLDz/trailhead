@@ -163,6 +163,77 @@ function describeFacets(ctx, facets) {
   });
 }
 
+// --- changed since the stamp -------------------------------------------------------------
+const isAncestor = (repo, a, b) => gitOk(repo, ['merge-base', '--is-ancestor', a, b]);
+const union = (...lists) => [...new Set(lists.flat())];
+const baselineOf = (facets) => facets.map((f) => ({ name: f.name, stamp: f.sha, citedPaths: citedPaths(f), textHash: textHash(f.text) }));
+
+function memo(ctx, key, compute) {
+  if (!ctx.cache.has(key)) ctx.cache.set(key, compute());
+  return ctx.cache.get(key);
+}
+
+// The files each commit of from..to changed (a merge against its remerge). No pathspec: it
+// would prune side branches.
+function rangeCommits(repo, from, to) {
+  const out = git(repo, ['log', '--no-show-signature', '--remerge-diff', '--format=%x1e%H', '--name-only', '-z', '--no-renames', `${from}..${to}`]);
+  return out.split('\x1e').slice(1).map((chunk) => {
+    const [sha, ...files] = chunk.split('\0');
+    // git puts a newline before the first file of a commit
+    return { sha: sha.trim(), files: files.map((f) => f.replace(/^\n/, '')).filter(Boolean) };
+  });
+}
+
+// The commit a facet's changes are read up to: the stamp it moved to, else the floor, or its
+// own stamp when that already covers the floor.
+function targetOf(ctx, stamp, liveStamp) {
+  const from = stamp ? resolveCommit(ctx.repo, stamp) : null;
+  const to = liveStamp ? resolveCommit(ctx.repo, liveStamp) : null;
+  if (from && to && from !== to) return to;
+  return from && isAncestor(ctx.repo, ctx.floor, from) ? from : ctx.floor;
+}
+
+// The cited files changed between `stamp` and `to`, or { problem } when the two cannot be
+// compared. A patch owes the changes of commits outside the ticket; a restamp owes every
+// change, the ticket's commits not yet in the old stamp included (they are not in the range
+// when `to` is a fork point).
+function changedSince(ctx, stamp, to, paths) {
+  if (!stamp) return { problem: 'unstamped' };
+  const from = resolveCommit(ctx.repo, stamp);
+  if (!from) return { problem: 'unknown' };
+  if (!isAncestor(ctx.repo, from, to)) return { problem: 'not-ancestor' };
+  const range = memo(ctx, `${from}..${to}`, () => rangeCommits(ctx.repo, from, to));
+  const unmerged = memo(ctx, `own ${from}`, () => touchedOf(ctx.repo, ctx.commits.filter((c) => !isAncestor(ctx.repo, c, from))));
+  return {
+    onPatch: touchedCites(paths, range.filter((c) => !ctx.commits.includes(c.sha)).flatMap((c) => c.files)),
+    onRestamp: touchedCites(paths, [...range.flatMap((c) => c.files), ...unmerged]),
+  };
+}
+
+// The files that will need a reason, per facet, and the old stamps that cannot be compared.
+function forecast(ctx, baseline, facets, flagged) {
+  const rows = baseline.map((base) => {
+    const live = facets.find((f) => f.name === base.name);
+    const paths = union(base.citedPaths, live ? citedPaths(live) : []);
+    return { name: base.name, ...changedSince(ctx, base.stamp, targetOf(ctx, base.stamp, live && live.sha), paths) };
+  });
+  const flaggedNames = new Set(flagged.map((f) => f.name));
+  return {
+    reasons: rows.filter((r) => !r.problem && (r.onPatch.length || r.onRestamp.length))
+      .map(({ name, onPatch, onRestamp }) => ({ name, flagged: flaggedNames.has(name), onPatch, onRestamp })),
+    uncompared: rows.filter((r) => r.problem).map(({ name, problem }) => ({ name, reason: problem })),
+  };
+}
+
+const listOf = (entries) => entries.map((e) => `${e.name}: ${e.reason}`).join(', ');
+
+function auditOf(uncheckable, uncompared) {
+  const notes = [];
+  if (uncheckable.length) notes.push(`${uncheckable.length} facet(s) cannot be checked against files (${listOf(uncheckable)}): run the trailhead audit verb to backfill them`);
+  if (uncompared.length) notes.push(`${uncompared.length} facet(s) have an old stamp that cannot be compared (${listOf(uncompared)}): no reason is asked for their earlier changes`);
+  return notes.length ? notes.join('. ') : null;
+}
+
 // --- comment lines ----------------------------------------------------------------------
 // The single `Codebase:` line of a facet in the comment, as { kind } or { problem }.
 function lineFor(lines, name, allowedFiles) {
@@ -216,7 +287,7 @@ function context(o) {
   const floor = resolveCommit(o.repo, o.floor);
   if (!floor) throw new Fail(`--floor ${o.floor} is not a known commit sha`);
   const commits = commitsOf(o, 'check');
-  return { repo: o.repo, floor, commits, touched: touchedOf(o.repo, commits) };
+  return { repo: o.repo, floor, commits, touched: touchedOf(o.repo, commits), cache: new Map() };
 }
 
 function check(o, io) {
@@ -240,13 +311,12 @@ function check(o, io) {
     if (j.problems.length) pending.push({ name, problems: j.problems });
     lineProblems.push(...j.lineProblems);
   }
-  const audit = uncheckable.length
-    ? `${uncheckable.length} facet(s) cannot be checked against files (${uncheckable.map((u) => `${u.name}: ${u.reason}`).join(', ')}): run the trailhead audit verb to backfill them`
-    : null;
+  const baseline = baselineOf(facets);
+  const { reasons, uncompared } = forecast(ctx, baseline, facets, flagged);
   return {
     status: 'ok', ticket: o.ticket, issue: o.issue, floor: ctx.floor, commits: ctx.commits, touched: ctx.touched,
     flagged: flagged.map(({ name, stamp, covered, cites, textHash: h }) => ({ name, stamp, covered, cites, textHash: h })),
-    uncheckable, pending, lineProblems, audit, bodyHash: sha256(read.body),
+    baseline, reasons, uncheckable, uncompared, pending, lineProblems, audit: auditOf(uncheckable, uncompared), bodyHash: sha256(read.body),
   };
 }
 
