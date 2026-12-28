@@ -83,11 +83,46 @@ ok('audit revisit: already-tracked decisions are not proposed again', /`Revisits
 ok('audit proposals: never reopened automatically', /never/i.test(revisit) && /automatic/i.test(revisit));
 ok('audit: no em-dash', !audit.includes(EM));
 
+// Public lookup of outside revisit conditions
+for (const bucket of ['already tracked', 'revisit candidate', 'not met', 'public source', 'only you can tell']) {
+  ok(`revisit buckets: ${bucket}`, pass.includes(`**${bucket}**`));
+}
+ok('revisit buckets: "not met" needs code or tracker evidence', /\*\*not met\*\*: only with evidence from the code or the tracker/.test(pass));
+ok('revisit buckets: the counts add up to the conditions read', /five counts add up to the number of conditions read/.test(pass));
+ok('revisit pass: the `Revisits:` search comes first and queues the removal', /Search `Revisits:` first/.test(pass) && /queued for `remove`/.test(pass));
+ok('revisit pass: a partly public condition counts once', /partly public condition\*\* counts once/.test(pass) && /either part is enough/.test(pass) && /both parts are needed/.test(pass));
+ok('revisit pass: reads the record and shows "last checked"', pass.includes('trailhead-revisit-checks.js read') && pass.includes('last checked'));
+ok('audit report: the two lists', /public source/.test(report) && /only you can tell/.test(report) && /five revisit counts/.test(report));
+const lookup = section(audit, /^## 8b\. Public lookup$/m);
+ok('lookup: between the report and the proposals', audit.indexOf('## 8. Report') < audit.indexOf('## 8b.') && audit.indexOf('## 8b.') < audit.indexOf('## 9.'));
+for (const [name, re] of Object.entries({
+  'needs web access': /only when the session has web access/,
+  'shows questions, conditions, agents and recording': /exact questions, the number of conditions, the number of agents, and that the results will be recorded/,
+  'no delegate, nothing without a yes': /no delegate option\. Anything but an explicit yes searches and writes nothing/,
+  'public names only': /only public product, feature and version names, never ticket text, repo names or client names/,
+  'up to 5 per research agent, session as fallback': /up to 5 questions per `trailhead-research` agent\. On an inline route, or when the agent is not registered, the session does it/,
+  'one line per question': /`Q1 \| met, not met, unclear or unreachable \| <url> \| <reason>`/,
+  'the checker': /--technique research/,
+  'an unreachable source keeps the earlier line': /never passed, so their earlier line stays/,
+  'only vendor pages are recorded': /published by the product or vendor the question names/,
+  'no dashboard keeps the report': /`no-dashboard`, `no-access` and errors keep the results in the report/,
+  'no by-hand write': /no by-hand write/,
+  'met joins the same run': /join the Revisit proposals of step 9 in the same run/,
+})) ok(`lookup: ${name}`, re.test(lookup));
+ok('lookup: the marker is never affected', /public lookup \(step 8b\) and its results never affect the marker/.test(audit));
+ok('converge: `(check: <link>)` with version, proposed and never invented', converge.includes('`(check: <link>)`') && converge.includes('`(check: <link>, as of <version>)`') && /final confirmation and omit it rather than inventing it/.test(converge) && /existing lines are not rewritten/.test(converge));
+const substrate = read(`${SK}/_shared/substrate.md`);
+ok('substrate: the map line keeps only the condition', /`\(check: \.\.\.\)` part stays on the ticket/.test(substrate));
+const commands = read(`${SK}/_shared/substrate-commands.md`);
+const recordDoc = line(commands, /^\*\*Revisit checks comment\.\*\*.*$/m);
+ok('commands: the record comment and both commands', recordDoc.includes('<!-- trailhead:revisit-checks -->') && recordDoc.includes('trailhead-revisit-checks.js read') && recordDoc.includes('write --repo'));
+
 // Docs utente
 const wf = read('site/src/content/docs/docs/workflow.md');
 ok('workflow.md: decision records what was ruled out', /ruled out/i.test(wf));
 const manage = read('site/src/content/docs/docs/commands/manage.md');
 ok('manage.md: audit names revisit candidates', /revisit/i.test(manage) && manage.includes('`Revisit if:`'));
+ok('manage.md: the lookup and what it writes', /only you can tell/.test(manage) && /marked comment on the dashboard issue/.test(manage));
 for (const [n, t] of [['workflow.md', wf], ['manage.md', manage], ['SKILL.md', work], ['chart SKILL.md', chart]]) {
   ok(`${n}: no em-dash`, !t.includes(EM));
 }
