@@ -22,7 +22,10 @@
 //     -R a tickets repo that is not a remote there;
 //   - a superproject that has no bump commit for the ticket yet;
 //   - an unmerged ticket branch closed from the main checkout;
-//   - `cd <worktree> && gh issue close <n>`: judged against the session's directory.
+//   - `cd <worktree> && gh issue close <n>`: judged against the session's directory;
+//   - commits whose qualified trailer names the tickets repo differently from the issue's
+//     current URL (its name before a rename, a second spelling, or a repo chosen by a
+//     variable -R or GH_REPO): not counted.
 // Blocks with exit 2 + {"decision":"block",...}; allows everything else. No config key.
 // Crash-safe: any internal error -> allow. Self-contained except for sibling modules and
 // the installed template. Pure functions are exported for tests and trailhead-bash-guards.js.
@@ -234,7 +237,7 @@ function blockVerdict({ found, n, script, top, issue, floor, slug }) {
     `Run: ${command}\n` +
     '(--floor is the stamp floor of the Resolve step: the trunk tip after integration, or the fork point for an unmerged PR.)\n' +
     'The record is read from this checkout: a check run in a clone does not count, run it here after integration. ' +
-    'A submodule\'s files need their own check with --repo <submodule>; this one does not replace it.\n' +
+    'A submodule\'s files need their own check with --repo <submodule>; this one does not replace it, and facets citing superproject paths are judged by hand.\n' +
     'Patch or restamp every flagged facet, with its `Codebase:` line in the resolution comment, then close. ' +
     'A superseded or out-of-scope ticket must get its label first, in a separate command.';
   return { kind: 'block', payload: { decision: 'block', code: found.code, reason } };
