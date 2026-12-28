@@ -104,7 +104,9 @@ node $T/trailhead-claim-lock.js release --ticket ${n} --repo $G`;
     seed(r);
     ok(`${name}: passes with a clean record, no lookup`, ev(cmd(12), r) === null && calls.length === 0);
     seed(r, ['Architecture']);
-    ok(`${name}: pending record passes through the check in the same command`, ev(cmd(12), r) === null && calls.length === 0);
+    // CHAINED runs only plain checks, which clear nothing
+    if (name === 'chained') ok(`${name}: pending record blocks, plain checks clear nothing`, code(ev(cmd(12), r)) === 'FACET_CHECK_PENDING');
+    else ok(`${name}: pending record passes through the check in the same command`, ev(cmd(12), r) === null && calls.length === 0);
     fs.rmSync(touch.recordPath(r.dir));
   }
   seed(r);
@@ -123,7 +125,20 @@ node $T/trailhead-claim-lock.js release --ticket ${n} --repo $G`;
     'cat <<EOF\nnode t/trailhead-facet-touch.js check\nEOF\ngh issue close 12',
     'node t/trailhead-facet-touch.js restamp --ticket 12; gh issue close 12',
   ]) ok(`not a check before the close: ${cmd}`, code(ev(cmd, r)) === 'FACET_CHECK_PENDING');
-  ok('a check inside $(...) counts', ev('out=$(node t/trailhead-facet-touch.js check --ticket 12); gh issue close 12', r) === null);
+  ok('the block says which flags clear a pending record', /plain check no longer clears it/.test(reason(v))
+    && reason(v).includes('--comment-file <resolution comment>') && reason(v).includes("--before <first check's JSON>"));
+  ok('a check inside $(...) counts', ev('out=$(node t/trailhead-facet-touch.js check --ticket 12 --comment-file r.md); gh issue close 12', r) === null);
+  ok('a plain check inside $(...) does not', code(ev('out=$(node t/trailhead-facet-touch.js check --ticket 12); gh issue close 12', r)) === 'FACET_CHECK_PENDING');
+  ok('a plain check before the close blocks', code(ev('node t/trailhead-facet-touch.js check --ticket 12 && gh issue close 12', r)) === 'FACET_CHECK_PENDING');
+  // the boundary: the guard sees that the final check runs, not what it finds
+  for (const cmd of [
+    'node t/trailhead-facet-touch.js check --ticket 12 --comment-file r.md; gh issue close 12',
+    'node t/trailhead-facet-touch.js check --ticket 12 --comment-file r.md | tee f.json; gh issue close 12',
+    'node t/trailhead-facet-touch.js check --ticket 12 \\\n  --before b.json \\\n  --comment-file r.md && gh issue close 12',
+  ]) ok(`a check of the comment passes, whatever its result: ${cmd}`, ev(cmd, r) === null);
+  seed(r);
+  ok('a clean record passes with no lookup', ev('gh issue close 12', r) === null && calls.length === 0);
+  seed(r, ['Architecture', 'Stack']);
   seed(r, [], [r.base]);
   const stale = ev('gh issue close 12', r);
   ok('a record missing a commit -> block as older', code(stale) === 'FACET_CHECK_STALE' && /older than/.test(reason(stale)));

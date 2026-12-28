@@ -21,7 +21,8 @@
 //
 // Every successful `check` (and only `check`) is recorded in the gitignored
 // .trailhead/facet-check.json of the main checkout, one entry per ticket: its commit set,
-// the pending facet names and the time. hooks/trailhead-facet-guard.js reads it before
+// the pending facet names and the time. A name leaves the entry only on a run with
+// --comment-file. hooks/trailhead-facet-guard.js reads it before
 // `gh issue close`. A failed record adds a `warnings` entry and changes nothing else.
 //
 // The ticket's commits carry `Refs: #<n>` or, with --gh-repo, `Refs: <owner/name>#<n>`.
@@ -506,6 +507,14 @@ function readRecords(file) {
   }
 }
 
+// The names the ticket's entry keeps pending. Only a run that judges the comment clears a
+// facet, also across new commits: otherwise a fix commit plus a plain check would do it.
+function pendingAfter(o, result, previous) {
+  const own = result.pending.map((p) => p.name);
+  if (o.commentFiles.length || !previous || !Array.isArray(previous.pending)) return own;
+  return union(previous.pending, own);
+}
+
 // Atomic write of this run's entry plus the latest others. Null, or the warning text.
 function recordCheck(o, result) {
   let tmp = null;
@@ -513,9 +522,10 @@ function recordCheck(o, result) {
     const file = recordPath(o.repo);
     prepareRuntimeFile(file);
     const key = String(o.ticket);
-    const entry = { commits: result.commits, pending: result.pending.map((p) => p.name), checkedAt: new Date().toISOString() };
+    const records = readRecords(file);
+    const entry = { commits: result.commits, pending: pendingAfter(o, result, records[key]), checkedAt: new Date().toISOString() };
     const time = (v) => String((v && v.checkedAt) || '');
-    const others = Object.entries(readRecords(file))
+    const others = Object.entries(records)
       .filter(([k]) => k !== key)
       .sort(([, a], [, b]) => time(b).localeCompare(time(a)))
       .slice(0, RECORD_KEEP - 1);

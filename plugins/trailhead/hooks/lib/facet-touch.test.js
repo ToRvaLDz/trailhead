@@ -682,7 +682,25 @@ if (!signingKit) {
   eq('record: the runtime dir stays out of git', git(R.dir, ['status', '--porcelain']), '');
   t.set(bodyOf(facet('Alpha', R.c4, ['src/a.js'])));
   run(base(R), t);
+  eq('record: a plain check never removes a pending name', records()['395'].pending, ['Alpha']);
+  commit(R.dir, { 'NOTES.md': 'more\n' }, 'another own commit', 395);
+  run(base(R), t);
+  eq('record: nor after a new commit', records()['395'].pending, ['Alpha']);
+  run(base(R, withComment(['Codebase: Alpha patched'])), t);
   eq('record: written also when nothing is pending', records()['395'].pending, []);
+  t.set(bodyOf(facet('Alpha', R.c0, ['src/a.js']), facet('Beta', R.c0, ['src/b.js'])));
+  const first = save(JSON.stringify(run(base(R), t).json));
+  t.set(bodyOf(facet('Alpha', R.c4, ['src/a.js'], 'New.'), facet('Beta', R.c0, ['src/b.js'])));
+  commit(R.dir, { 'src/a.js': 'a2\n' }, 'outside');
+  const tipNow = git(R.dir, ['rev-parse', 'HEAD']).trim();
+  t.set(bodyOf(facet('Alpha', tipNow, ['src/a.js'], 'New.'), facet('Beta', R.c0, ['src/b.js'])));
+  const final = (lines) => run(base(R, withComment(lines, first)), t);
+  final(['Codebase: Alpha patched']);
+  eq('record: a missing reason is recorded as pending', records()['395'].pending, ['Alpha']);
+  run(base(R, ['--before', first]), t);
+  eq('record: a plain check with --before keeps it', records()['395'].pending, ['Alpha']);
+  final(['Codebase: Alpha patched (src/a.js: version bump only)']);
+  eq('record: a run with the comment and --before clears it', records()['395'].pending, []);
 
   const old = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [
     String(1000 + i), { commits: [], pending: [], checkedAt: new Date(Date.UTC(2020, 0, 1 + i)).toISOString() },

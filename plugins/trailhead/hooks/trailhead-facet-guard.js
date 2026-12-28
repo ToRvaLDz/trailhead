@@ -10,7 +10,9 @@
 //     repo that is not a remote of this checkout, no commit at HEAD carrying the ticket's
 //     `Refs:` trailer, no trailhead-facet-touch.js installed; a record that covers every
 //     such commit and has no pending facet, or has pending ones while the same command
-//     runs `trailhead-facet-touch.js check` before the close (the usual final check).
+//     runs `trailhead-facet-touch.js check --comment-file` before the close (the usual
+//     final check; its result is not seen, `check` exits 0 with facets pending). A plain
+//     check judges no line, so it clears nothing.
 //   - Otherwise one lookup of the ticket labels and URL and the open `trailhead:codebase`
 //     issue: block only a `build` / `bug` ticket not superseded or out of scope, in a repo
 //     with one. A failed lookup is an advisory, never a block.
@@ -88,10 +90,10 @@ function closeOf(words) {
 function isCheck(words) {
   if (!/^node(js)?$/.test(basename(words[0] || ''))) return false;
   const at = words.findIndex((w, i) => i > 0 && !w.startsWith('-'));
-  return at > 0 && basename(words[at]) === SCRIPT && words[at + 1] === 'check';
+  return at > 0 && basename(words[at]) === SCRIPT && words[at + 1] === 'check' && words.includes('--comment-file');
 }
 
-// Closes of a command line in run order, each with whether a facet check ran before it.
+// Closes of a command line in run order, each with whether a check of the comment ran before it.
 function closesOf(cmd) {
   const closes = [];
   let checked = false;
@@ -232,9 +234,13 @@ function ticketOf(target, top) {
 function blockVerdict({ found, n, script, top, issue, floor, slug }) {
   const command = `node ${quoted(script)} check --repo ${quoted(top)} --ticket ${n} --issue ${issue}` +
     ` --floor ${floor}${slug ? ` --gh-repo ${slug}` : ''}`;
+  const clearing = found.code === 'FACET_CHECK_PENDING'
+    ? "A plain check no longer clears it: add --comment-file <resolution comment>, and --before <first check's JSON> when you have it.\n"
+    : '';
   const reason =
     `trailhead facet-guard: closing #${n} is held: ${found.why}.\n` +
     `Run: ${command}\n` +
+    clearing +
     '(--floor is the stamp floor of the Resolve step: the trunk tip after integration, or the fork point for an unmerged PR.)\n' +
     'The record is read from this checkout: a check run in a clone does not count, run it here after integration. ' +
     'A submodule\'s files need their own check with --repo <submodule>; this one does not replace it, and facets citing superproject paths are judged by hand.\n' +
