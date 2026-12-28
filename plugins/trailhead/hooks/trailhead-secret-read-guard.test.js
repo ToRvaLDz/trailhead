@@ -1107,7 +1107,8 @@ allows('#455 stays allowed', [
   'ENV_FILE=.env; docker run --env-file $ENV_FILE img', 'ENV_FILE=.env; docker run --env-file=$ENV_FILE img',
   'grep ".env*" README.md', "rg -g '!.env*' KEY", "tar --exclude='.env*' -cf x.tar .", 'cat *',
   'f=.env; git commit -m "add $f to gitignore"', 'f=.env; grep "$f" README.md', "f=.env; cat '$f'", 'f=.env; cat \\$f',
-  'f=.env; cat "$f.local"', 'f=.env; cat "${f:-x}"', 'ls -f .env*', 'cat $(ls .env*)', 'grep KEY $(ls .env*)', 'sed -n 1p $(find . -name .env*)', 'grep -f $(ls .env*) x',
+  'f=.env; cat "$f.local"', 'f=.env; cat "${f:-x}"', 'ls -f .env*', 'echo $( ls .env* )', 'x=$( find . -name .env* )', 'case $x in a) ls .env*;; esac', 'grep KEY $( ls .env* )',
+  'cat $(ls .env*)', 'grep KEY $(ls .env*)', 'sed -n 1p $(find . -name .env*)', 'grep -f $(ls .env*) x',
   'jq . $(ls .env*)', 'jq . > $(ls .env*)', 'jq --rawfile x $(ls .env*) -n .',
   'cat .e*', 'cat .*', 'cat ".env*"', 'cat .env\\*', 'cat .env*.example',
 ]);

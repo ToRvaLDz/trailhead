@@ -293,17 +293,48 @@ function operandsFrom(words, from, opener) {
   return found;
 }
 
+// An opening that stands as its own word: `$( ls`, `x=$( find`, `` ` ls ``.
+const LONE_OPENER_RE = /^(?:[A-Za-z_]\w*=)?(\$\(|<\(|\(|`)$/;
+const FUNCTION_HEADER_RE = /^[\w-]+\(\)$/; // `f() {`
+const OUTPUT_RE = /^(?:\d*|&)>/; // a redirect may precede the verb
+const OPEN_OUTPUT_RE = /^(?:\d*|&)>[>|&]?$/; // and its target may be the next word
+
+// Follows the statement's parentheses and backticks word by word; true when the word holds a `)`
+// nothing opened: a `case` pattern, so a command follows.
+function closesPattern(word, open) {
+  let unmatched = false;
+  for (const x of readChars(word)) {
+    if (isLive(x, '`')) open.ticks++;
+    else if (isLive(x, '(')) open.parens++;
+    else if (isLive(x, ')')) {
+      if (open.parens) open.parens--;
+      else unmatched = true;
+    }
+  }
+  return unmatched;
+}
+
 // The indices of `words` (one statement) that are operands of `ls` or `find`.
 function listingOperands(words) {
   const indices = new Set();
+  const open = { parens: 0, ticks: 0 };
   let commandStart = true;
+  let opener = null; // set by an opening word just before
+  let target = false; // the word is the target of a leading redirect
   words.forEach((word, i) => {
     const opened = OPENED_VERB_RE.exec(word);
     const verb = opened ? opened[2] : word;
-    if ((opened || commandStart) && LISTING_VERBS.has(verb.slice(verb.lastIndexOf('/') + 1))) {
-      for (const k of operandsFrom(words, i + 1, opened && opened[1])) indices.add(k);
+    const by = opened ? opened[1] : opener;
+    if ((by || commandStart) && LISTING_VERBS.has(verb.slice(verb.lastIndexOf('/') + 1))) {
+      for (const k of operandsFrom(words, i + 1, by)) indices.add(k);
     }
-    commandStart = commandStart && (KEYWORDS.has(word) || ASSIGNMENT_RE.test(word) && !opened);
+    const pattern = closesPattern(word, open);
+    const lone = LONE_OPENER_RE.exec(word);
+    opener = lone && (lone[1] !== '`' || open.ticks % 2 === 1) ? lone[1] : null;
+    const redirect = commandStart && (target || OUTPUT_RE.test(word));
+    target = commandStart && !target && OPEN_OUTPUT_RE.test(word);
+    const prefix = KEYWORDS.has(word) || FUNCTION_HEADER_RE.test(word) || (ASSIGNMENT_RE.test(word) && !opened) || (word === '-p' && words[i - 1] === 'time');
+    commandStart = pattern || (commandStart && (prefix || redirect));
   });
   return indices;
 }
