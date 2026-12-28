@@ -475,5 +475,16 @@ for (const [name, lose] of [['absent', (b) => b.replace(`\n${NEW}`, '')], ['back
   eq('read back: a restored line then replaced is superseded only', [s.r.out.status, s.r.out.superseded, s.r.out.restored, s.r.out.set], ['ok', [451], [], []]);
 }
 
+// --- credential-like names -------------------------------------------------------
+for (const query of ['?secret=1', '?client_secret=1', '?clientSecret=1', '?apikey=1', '?api_key=1', '?access_token=1', '?accessToken=1', '?session_id=1', '?sessionId=1', '?session-id=1', '?pwd=1', '?passwd=1', '?a=1;token=2', '?a=1;pwd', '#a=1;secret=2']) {
+  const r = refused({ set: [entry(1, { link: `https://example.com/${query}` })] });
+  ok(`input: ${query} is refused as a credential`, r.code === 1 && /looks like a credential/.test(r.out.invalid[0].reason));
+}
+{
+  const link = 'https://example.com/?id=1&hl=en;gl=it&tab=a&version=2&keyword=x&monkey=1&secretary=2';
+  const r = write(makeTracker({ dashboards: [] }), { set: [entry(1, { link })] });
+  ok('input: ordinary parameter names are accepted', r.code === 0 && r.out.status === 'no-dashboard');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`revisit-checks.test.js: ${passed} checks passed`);

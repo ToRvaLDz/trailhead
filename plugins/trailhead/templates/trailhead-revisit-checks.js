@@ -53,7 +53,7 @@ const GH_TIMEOUT_MS = 30000;
 const RECORD_RE = /^- ([1-9]\d*) · (\d{4}-\d{2}-\d{2}) · (met|not met|unclear) · `([^`]+)`$/;
 const PRIVATE_SUFFIX_RE = /(^|\.)(localhost|local|internal|lan|home\.arpa|test)$/;
 const HOST_LABEL_RE = /^[a-z0-9_-]+$/;
-const CREDENTIAL_RE = /(^|[-_])(token|key|sig|signature|auth|session|code|password)$/;
+const CREDENTIAL_RE = /(^|[-_])(token|key|sig|signature|auth|session|code|password|secret|client_?secret|apikey|access_?token|session[-_]?id|pwd|passwd)$/;
 const FORBIDDEN_CHARS_RE = /[\s`<>\\\u0000-\u001f\u007f-\u009f]/;
 
 const DASHBOARD_QUERY = 'query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){viewerPermission issues(first:10,states:OPEN,labels:[$label]){nodes{number url}}}}';
@@ -88,10 +88,10 @@ function hostProblem(host) {
   return PRIVATE_SUFFIX_RE.test(host) ? 'the link host is private' : null;
 }
 
-// Parameter names of the query and of a `key=value` fragment.
+// Parameter names of the query and of a `key=value` fragment; `;` separates like `&`.
 function parameterNames(url) {
-  const inHash = url.hash.slice(1).split(/[?&#]/).filter((p) => p.includes('=')).map((p) => safeDecode(p.split('=')[0]));
-  return [...url.searchParams.keys(), ...inHash];
+  const inHash = url.hash.slice(1).split(/[?&#;]/).filter((p) => p.includes('=')).map((p) => safeDecode(p.split('=')[0]));
+  return [...new URLSearchParams(url.search.replace(/;/g, '&')).keys(), ...inHash];
 }
 
 // null when `link` is a public https link that may be recorded, else the reason.
