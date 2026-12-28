@@ -44,6 +44,8 @@ for (const section of ['## `build`', '## `bug`']) {
     /first `check` is always run[\s\S]*recorded[\s\S]*facet guard holds `gh issue close` without it/.test(clause));
   ok(`${section}: the step stays the only path without hooks`,
     /only path on a host without hooks/.test(clause) && !/hooks\.json|PreToolUse|SessionStart/.test(clause));
+  ok(`${section}: says which checkout and which repo the check runs in`,
+    clause.includes('run the check in the checkout the close runs from') && /`--repo <submodule>`[^.]*does not replace it/.test(clause));
   ok(`${section}: keeps the patch clause`, /patch (?:just )?the affected facet/.test(line));
 }
 

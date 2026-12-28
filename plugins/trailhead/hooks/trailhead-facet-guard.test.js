@@ -97,6 +97,7 @@ node $T/trailhead-claim-lock.js release --ticket ${n} --repo $G`;
   ok('the block says it never ran and gives the command', /never ran/.test(reason(v))
     && reason(v).includes(`node ${findScript()} check --repo ${r.dir} --ticket 12 --issue 7 --floor ${r.head.slice(0, 7)}`)
     && reason(v).includes('--gh-repo own/repo'));
+  ok('the block says which checkout and repo to check', /read from this checkout/.test(reason(v)) && /--repo <submodule>/.test(reason(v)));
   ok('the block tells how to drop a ticket', /superseded or out-of-scope/.test(reason(v)) && /label first, in a separate command/.test(reason(v)));
   for (const [name, cmd] of [['final check', FINAL_CHECK], ['chained', CHAINED]]) {
     ok(`${name}: blocks with no record`, code(ev(cmd(12), r)) === 'FACET_CHECK_MISSING');

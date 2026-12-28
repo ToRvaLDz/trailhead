@@ -222,6 +222,8 @@ function blockVerdict({ found, n, script, top, issue, floor, slug }) {
     `trailhead facet-guard: closing #${n} is held: ${found.why}.\n` +
     `Run: ${command}\n` +
     '(--floor is the stamp floor of the Resolve step: the trunk tip after integration, or the fork point for an unmerged PR.)\n' +
+    'The record is read from this checkout: a check run in a clone does not count, run it here after integration. ' +
+    'A submodule\'s files need their own check with --repo <submodule>; this one does not replace it.\n' +
     'Patch or restamp every flagged facet, with its `Codebase:` line in the resolution comment, then close. ' +
     'A superseded or out-of-scope ticket must get its label first, in a separate command.';
   return { kind: 'block', payload: { decision: 'block', code: found.code, reason } };
