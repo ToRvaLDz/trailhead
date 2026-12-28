@@ -438,7 +438,7 @@ function verify(run, repo, id, attempt, deps) {
   if (second.error) return second;
   const after = compare(second.comment.body, attempt, decisions, repo);
   if (after.lost.length) return { error: 'lines are still missing after one restore', missing: after.lost };
-  return { restored: seen.lost, superseded: after.superseded };
+  return { restored: seen.lost.filter((n) => !after.superseded.includes(n)), superseded: after.superseded };
 }
 
 function writeCommand(run, o, emit, deps) {

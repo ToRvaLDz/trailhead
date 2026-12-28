@@ -469,5 +469,11 @@ for (const [name, lose] of [['absent', (b) => b.replace(`\n${NEW}`, '')], ['back
   }
 }
 
+{
+  const theirs = rec(451, 'met', 'https://example.org/other', '2026-12-28');
+  const s = session({ 2: (b) => b.replace(`\n${NEW}`, ''), 3: (b) => b.replace(NEW, theirs) });
+  eq('read back: a restored line then replaced is superseded only', [s.r.out.status, s.r.out.superseded, s.r.out.restored, s.r.out.set], ['ok', [451], [], []]);
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`revisit-checks.test.js: ${passed} checks passed`);
