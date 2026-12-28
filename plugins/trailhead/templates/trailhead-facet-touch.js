@@ -240,7 +240,8 @@ const listOf = (entries) => entries.map((e) => `${e.name}: ${e.reason}`).join(',
 function auditOf(uncheckable, uncompared) {
   const notes = [];
   if (uncheckable.length) notes.push(`${uncheckable.length} facet(s) cannot be checked against files (${listOf(uncheckable)}): run the trailhead audit verb to backfill them`);
-  if (uncompared.length) notes.push(`${uncompared.length} facet(s) have an old stamp that cannot be compared (${listOf(uncompared)}): no reason is asked for their earlier changes`);
+  const unnamed = uncompared.filter((u) => !uncheckable.some((c) => c.name === u.name));
+  if (unnamed.length) notes.push(`${unnamed.length} facet(s) have an old stamp that cannot be compared (${listOf(unnamed)}): no reason is asked for their earlier changes`);
   return notes.length ? notes.join('. ') : null;
 }
 
@@ -475,11 +476,7 @@ function check(o, io) {
   }
   const baseline = before || baselineOf(facets);
   const { reasons, uncompared } = forecast(ctx, baseline, facets, flaggedNames);
-  const unchecked = comments && !before
-    ? { warnings: ['no --before: the lines were judged, but the changes since the old stamps were not checked'] }
-    : {};
   return {
-    ...unchecked,
     status: 'ok', ticket: o.ticket, issue: o.issue, floor: ctx.floor, commits: ctx.commits, touched: ctx.touched,
     flagged: flagged.map(({ name, stamp, covered, cites, textHash: h }) => ({ name, stamp, covered, cites, textHash: h })),
     baseline, reasons, uncheckable, uncompared, pending, lineProblems, audit: auditOf(uncheckable, uncompared), bodyHash: sha256(read.body),
@@ -516,7 +513,8 @@ function pendingAfter(o, result, previous) {
   return union(previous.pending, own);
 }
 
-// Atomic write of this run's entry plus the latest others. Null, or the warning text.
+// Atomic write of this run's entry plus the latest others. { dropped, failure }: the names no
+// longer recorded as pending, and the warning text when the write failed (else null).
 function recordCheck(o, result) {
   let tmp = null;
   try {
@@ -524,7 +522,9 @@ function recordCheck(o, result) {
     prepareRuntimeFile(file);
     const key = String(o.ticket);
     const records = readRecords(file);
-    const entry = { commits: result.commits, pending: pendingAfter(o, result, records[key]), checkedAt: new Date().toISOString() };
+    const pending = pendingAfter(o, result, records[key]);
+    const dropped = ((records[key] && records[key].pending) || []).filter((name) => !pending.includes(name));
+    const entry = { commits: result.commits, pending, checkedAt: new Date().toISOString() };
     const time = (v) => String((v && v.checkedAt) || '');
     const others = Object.entries(records)
       .filter(([k]) => k !== key)
@@ -533,11 +533,19 @@ function recordCheck(o, result) {
     tmp = `${file}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[key, entry], ...others]), null, 2) + '\n');
     fs.renameSync(tmp, file);
-    return null;
+    return { dropped, failure: null };
   } catch (err) {
     if (tmp) { try { fs.unlinkSync(tmp); } catch { /* best-effort cleanup */ } }
-    return `could not record this check in ${RUNTIME_DIR}/${RECORD_FILE}: ${(err && err.message) || err}`;
+    return { dropped: [], failure: `could not record this check in ${RUNTIME_DIR}/${RECORD_FILE}: ${(err && err.message) || err}` };
   }
+}
+
+// A comment judged without the baseline does not check the changes since the old stamps, and
+// clears the record of facets it never saw: both are said, neither blocks.
+function uncheckedWarning(o, dropped) {
+  if (!o.commentFiles.length || o.before) return null;
+  const gone = dropped.length ? `; no longer recorded as pending: ${dropped.join(', ')}` : '';
+  return `no --before: the lines were judged, but the changes since the old stamps were not checked${gone}`;
 }
 
 // --- restamp -----------------------------------------------------------------------------
@@ -664,8 +672,9 @@ function main(argv, { gh, stdout, guard, tmpdir, firstEditDelta2, cwd } = {}) {
     const io = { gh: gh || defaultGh, guard, tmpdir, firstEditDelta2 };
     if (o.command === 'check') {
       const result = check(o, io);
-      const warning = recordCheck(o, result);
-      emit(warning ? { ...result, warnings: [...(result.warnings || []), warning] } : result);
+      const { dropped, failure } = recordCheck(o, result);
+      const warnings = [uncheckedWarning(o, dropped), failure].filter(Boolean);
+      emit(warnings.length ? { ...result, warnings } : result);
       return 0;
     }
     if (o.command === 'select') { emit(select(o, io)); return 0; }

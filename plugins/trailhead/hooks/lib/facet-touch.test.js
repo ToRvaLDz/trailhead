@@ -523,9 +523,11 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   const moved = save(`${YES}\nCodebase: Wye moved by #7\n`);
   eq('supplement: a `moved by` line of the posted comment survives', names(final(wMoved, ['nothing'], ['--before', before, '--comment-file', moved]).json.pending), []);
   // without --before the lines are still judged, and the output says what was not checked
+  final(wMoved, [YES]); // Wye is recorded as pending, and a run without --before never judges it
   const bare = final(patched, ['Codebase: Alpha patched'], []);
   eq('no --before: judged on the lines alone', [names(bare.json.pending), bare.json.warnings.length], [[], 1]);
   ok('no --before: warns that earlier changes were not checked', /--before/.test(bare.json.warnings[0]));
+  ok('no --before: names the facets the record drops', /no longer recorded as pending: Wye$/.test(bare.json.warnings[0]));
   ok('with --before: no warning', !('warnings' in final(patched, [YES]).json));
   eq('plain check: no warning', 'warnings' in run(argsOf(s, tip), t).json, false);
   fs.rmSync(path.join(s.dir, '.trailhead'), { recursive: true });
@@ -760,6 +762,7 @@ if (!signingKit) {
   eq('split: a restamp is asked every changed file', reasonsOf(r.json, 'All').onRestamp, [...outside, 'evil-own.js', 'src/a.js', 'two.js'].sort());
   eq('reasons: says whether the facet is flagged, skips a facet with nothing to say', [reasonsOf(r.json, 'All').flagged, reasonsOf(r.json, 'Quiet')], [true, undefined]);
   eq('uncompared: an unstamped facet', r.json.uncompared, [{ name: 'NoStamp', reason: 'unstamped' }]);
+  eq('audit: names an unstamped facet once', r.json.audit.split('NoStamp').length - 1, 1);
   eq('first check: nothing is written to the tracker', [t.writes.length, t.edits], [0, 0]);
 }
 
