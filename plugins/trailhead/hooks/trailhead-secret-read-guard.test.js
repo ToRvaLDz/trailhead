@@ -1035,7 +1035,7 @@ denies('verb rebound in the command', [
   'shopt -s expand_aliases\nalias rm=cat\nrm .env',
 ]);
 denies('write through a redirect in a name-only statement', [
-  'git check-ignore -q x > .env', 'git ls-files x >> .env', 'rm -f x > .env', 'test -f x 2> .env',
+  'git check-ignore -q x > .env', 'git check-ignore -q x >a/.env', 'git ls-files x >> .env', 'rm -f x > .env', 'test -f x 2> .env',
 ]);
 allows('silent verb, quoted or closing forms', [
   '[ -f .env ] >/dev/null', '[ -f .env ] > /dev/null', '[[ -f .env ]] 2>/dev/null && echo y', '[ \\( -f .env \\) ]', 'rm -f "a (1)/.env"',
