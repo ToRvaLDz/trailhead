@@ -109,6 +109,13 @@ for (const [name, re] of Object.entries({
   'no by-hand write': /no by-hand write/,
   'met joins the same run': /join the Revisit proposals of step 9 in the same run/,
 })) ok(`lookup: ${name}`, re.test(lookup));
+ok('lookup: the brief binds the session too, follow-up queries included', /binds whoever runs the lookup, the session included/.test(lookup) && /every follow-up query uses only the public names in it/.test(lookup));
+ok('lookup: starting links are shown before the yes', /Next to each question show the `\(check: <link>\)` starting link/.test(lookup));
+ok('lookup: a starting link passes the public-names rule and a trusted author', /public-names rule holds for the link too/.test(lookup) && /`OWNER`, `MEMBER` or `COLLABORATOR`; otherwise the link is left out/.test(lookup));
+ok('lookup: no offer with no condition left after the questions', /after the questions are written, and with none left there is no offer/.test(lookup));
+ok('lookup: an unregistered agent is offered as this session', /"this session" on an inline route or when no agent is registered/.test(lookup));
+ok('lookup: a failed write says what may already be recorded', /may already hold results \(`written:true`\) and name the `missing` decisions/.test(lookup));
+ok('revisit pass: malformed and ignored are reported', /report non-zero `malformed` and `ignored`/.test(pass));
 ok('lookup: a `[map]` audit covers its own decisions', /A `\[map\]` audit covers that map's decisions only/.test(lookup));
 ok('lookup: offered whatever was last checked', /whatever was last checked/.test(lookup));
 ok('revisit pass: a recorded "met" settles a candidate', /a recorded "met" settles it/.test(pass));
