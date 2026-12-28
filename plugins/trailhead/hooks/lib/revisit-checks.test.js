@@ -501,5 +501,16 @@ for (const query of ['?secret=1', '?client_secret=1', '?clientSecret=1', '?apike
   ok('input: ordinary parameter names are accepted', r.code === 0 && r.out.status === 'no-dashboard');
 }
 
+// Compound names, camelCase or not.
+for (const name of ['refreshToken', 'idToken', 'authToken', 'apiToken', 'sessionToken', 'APIToken', 'apiSecret', 'secretKey', 'accesskey', 'accessKey', 'credential', 'X-Amz-Credential', 'SessionID', 'PassWord', 'sortKey']) {
+  const r = refused({ set: [entry(1, { link: `https://example.com/?${name}=1` })] });
+  ok(`input: ?${name}= is refused as a credential`, r.code === 1 && /looks like a credential/.test(r.out.invalid[0].reason));
+}
+{
+  const link = 'https://example.com/?id=1&hl=en&gl=it&tab=a&version=2&keyword=x&monkey=1&pageId=2&utmSource=a&hasCode2=1';
+  const r = write(makeTracker({ dashboards: [] }), { set: [entry(1, { link })] });
+  ok('input: ordinary camelCase names are accepted', r.code === 0 && r.out.status === 'no-dashboard');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`revisit-checks.test.js: ${passed} checks passed`);

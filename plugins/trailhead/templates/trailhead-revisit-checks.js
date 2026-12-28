@@ -53,7 +53,7 @@ const GH_TIMEOUT_MS = 30000;
 const RECORD_RE = /^- ([1-9]\d*) · (\d{4}-\d{2}-\d{2}) · (met|not met|unclear) · `([^`]+)`$/;
 const PRIVATE_SUFFIX_RE = /(^|\.)(localhost|local|internal|lan|home\.arpa|test)$/;
 const HOST_LABEL_RE = /^[a-z0-9_-]+$/;
-const CREDENTIAL_RE = /(^|[-_])(token|key|sig|signature|auth|session|code|password|secret|client_?secret|apikey|access_?token|session[-_]?id|pwd|passwd)$/;
+const CREDENTIAL_RE = /(^|[-_])(token|key|sig|signature|auth|session|code|password|secret|client_?secret|apikey|access_?token|session[-_]?id|pwd|passwd|credential|accesskey)$/;
 const FORBIDDEN_CHARS_RE = /[\s`<>\\\u0000-\u001f\u007f-\u009f]/;
 
 const DASHBOARD_QUERY = 'query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){viewerPermission issues(first:10,states:OPEN,labels:[$label]){nodes{number url}}}}';
@@ -94,6 +94,13 @@ function parameterNames(url) {
   return [...new URLSearchParams(url.search.replace(/;/g, '&')).keys(), ...inHash];
 }
 
+// A name is credential-like as written or with its camelCase words split by `_`
+// (`refreshToken`, `APIToken`), so `sortKey` is refused like `apiKey`.
+function isCredentialName(name) {
+  const split = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2');
+  return [name, split].some((n) => CREDENTIAL_RE.test(n.toLowerCase()));
+}
+
 // null when `link` is a public https link that may be recorded, else the reason.
 function linkProblem(link, repo) {
   if (typeof link !== 'string') return 'the link is not a string';
@@ -109,7 +116,7 @@ function linkProblem(link, repo) {
   const bad = hostProblem(host);
   if (bad) return bad;
   if (inOwnRepo(url, host, repo)) return 'the link points into the audited repository, which is not a public source';
-  const secret = parameterNames(url).find((n) => CREDENTIAL_RE.test(n.toLowerCase()));
+  const secret = parameterNames(url).find(isCredentialName);
   return secret === undefined ? null : `the link parameter "${secret}" looks like a credential`;
 }
 
