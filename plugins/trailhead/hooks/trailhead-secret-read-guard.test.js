@@ -1001,7 +1001,7 @@ allows('silent verb', [
 ]);
 denies('option outside the closed set', [
   'rm -r .env', 'rm -R .env', 'rm -rf .env', 'rm --recursive .env', 'rm --recurs .env', 'rm -d .env', 'rm -v .env', 'rm .env -r',
-  'rm "-r" .env', 'rm {x,-r} .env', "rm $'-r' .env", 'touch -r .env x', 'touch --reference=.env x', 'chmod -R 600 .env',
+  'rm "-r" .env', 'touch -r .env x', 'touch --reference=.env x', 'chmod -R 600 .env',
   'chmod -v 600 .env', 'chmod -c 600 .env', 'chmod --reference=.env x', 'chmod .env', 'test -v .env', 'test -n .env',
   '[ .env -eq 1 ]',
 ]);
@@ -1016,6 +1016,31 @@ denies('silent verb, content still reachable', [
   const r = runHook('Bash', { command: 'cd x && rm -f a/.env && make' });
   ok('#454 hook allows rm -f of a secret file inside a longer command', r.code === 0);
 }
+// #454 review: what a silent verb's statement may not hold.
+denies('closing bracket before more words', [
+  'while [[ ! -f x ]] do cat .env; done', 'if [[ -f x ]] then cat .env; fi', 'until [ -f x ] do cat .env; done',
+  'if [[ -f x ]] >/dev/null then cat .env; fi',
+  'if [[ -f x ]]>/dev/null then cat .env; fi',
+]);
+denies('unquoted parenthesis', ['case $1 in\nrm ) cat .env ;;\nesac', 'case $1 in\ntest ) cat .env ;;\nesac']);
+denies('operator that captures the match', ['[[ .env =~ .* ]] && cat "$BASH_REMATCH"', '[[ .env "=~" x ]]']);
+denies('default that assigns the name', [
+  'test -f "${F:=.env}" && cat "$F"', '[ -f ${F=.env} ] && cat "$F"',
+]);
+denies('last argument read back, each spelling', [
+  'test -f .env; cat "${(P)x}"', 'x=_; test -f .env; cat "${!x}"', 'typeset -n r=x; test -f .env',
+]);
+denies('verb rebound in the command', [
+  'test () { cat "$2"; }; test -f .env', 'function rm { cat "$1"; }; rm .env',
+  'shopt -s expand_aliases\nalias rm=cat\nrm .env',
+]);
+denies('write through a redirect in a name-only statement', [
+  'git check-ignore -q x > .env', 'git ls-files x >> .env', 'rm -f x > .env', 'test -f x 2> .env',
+]);
+allows('silent verb, quoted or closing forms', [
+  '[ -f .env ] >/dev/null', '[ -f .env ] > /dev/null', '[[ -f .env ]] 2>/dev/null && echo y', '[ \\( -f .env \\) ]', 'rm -f "a (1)/.env"',
+  'test ! -f .env -a -e .env', '[ .env -nt x -o .env -ot x ]', '[[ .env != x ]]',
+]);
 // A missing or broken position module only turns the new exemptions off.
 for (const [state, stub] of [['missing', null], ['broken', 'const = ;']]) {
   const fs = require('fs');

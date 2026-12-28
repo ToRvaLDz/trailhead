@@ -464,25 +464,21 @@ function loadPositionsLib() {
   return positionsLib;
 }
 
-// What the whole command allows, or null (no new exemption). `top` marks the command as typed,
-// not a text nested in it.
-function positionScope(command) {
-  const lib = loadPositionsLib();
+// Whether the command as typed allows the #454 positions (also in a text nested in it).
+function silentVerbsAllowed(command) {
   try {
-    return lib ? { ...lib.commandContext(command), top: true } : null;
+    return !!loadPositionsLib()?.allowsSilentVerbs(command);
   } catch {
-    return null;
+    return false;
   }
 }
 
-const nestedScope = (scope) => scope && { ...scope, top: false };
-
-// The statement's name-only indices: the git / cp / mv ones plus the #454 positions.
-function statementSkipIndices(bin, words, scope) {
+// The statement's name-only indices: the git / cp / mv ones plus the silent-verb operands.
+function statementSkipIndices(bin, words, silent) {
   const known = nameOnlyTokenIndices(bin, words);
-  if (!scope) return known;
+  if (!silent) return known;
   try {
-    return new Set([...known, ...loadPositionsLib().nameOnlyPositions(words, scope, shellUnquote)]);
+    return new Set([...known, ...loadPositionsLib().nameOnlyPositions(words, shellUnquote)]);
   } catch {
     return known;
   }
@@ -582,10 +578,8 @@ function scanJqArgs(args, ex) {
     // `<` redirect (anche `N<`, `<>`, #377): target read by the shell, exemptable as in the generic walk
     const redir = parseInputRedirect(t);
     if (redir) {
-      const target = redir.target || stripTrailingPunct(args[i + 1] || '');
       if (!redir.target) i++;
-      if (target && ((isSecretPathArg(target) && !exemptAllows(ex, target, true)) || expansionSecret(target))) return target;
-      continue;
+      continue; // a secret target was already judged by redirectReadHit
     }
     if (/^\d*<<./.test(t) || /^\d*<<[<-]?$/.test(t)) return JQ_FALLBACK; // heredoc / here-string
     if (JQ_FD_DUP_RE.test(t)) continue; // pure fd duplication: no file involved
@@ -631,9 +625,8 @@ function scanJqArgs(args, ex) {
 }
 
 // Scan one already-tokenized statement's argument tokens (verb NOT stripped)
-// for a secret path used as a plain positional, an option value
-// (`--file=.env`, `-f .env`, glued `-f.env`), or a `<` (or glued `<file`)
-// redirect target. Returns the offending token or null. `exemptFlags` (#180)
+// for a secret path used as a plain positional or an option value
+// (`--file=.env`, `-f .env`, glued `-f.env`); `<` targets are redirectReadHit's. Returns the offending token or null. `exemptFlags` (#180)
 // names flags whose value must be skipped entirely rather than scanned, in
 // both the `--flag=value` and spaced `--flag value` forms.
 function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
@@ -648,19 +641,11 @@ function scanTokensForSecretPath(tokens, exemptFlags, skipIndices, ex, bin) {
     // also fd-prefixed or read-write (`3<.secrets`, `<>.secrets`, #377).
     // Never confuse with a heredoc `<<TAG` (already stripped out by
     // splitStatements upstream, but be defensive) or an fd dup (`<&3`).
+    // The target is judged by redirectReadHit, which ran first: a secret one still here is
+    // exempt (#376), so it is not re-read as a positional.
     const redir = parseInputRedirect(t);
     if (redir) {
-      const glued = redir.target;
-      if (glued) {
-        if (isSecretPathArg(glued) && !exemptAllows(ex, glued, true)) return glued;
-        if (expansionSecret(glued)) return glued; // #435
-        continue;
-      }
-      const next = i + 1 < tokens.length ? stripTrailingPunct(tokens[i + 1]) : null;
-      if (next && isSecretPathArg(next)) {
-        if (!exemptAllows(ex, next, true)) return next;
-        i++; // operando della redirect esente: non riletto come posizionale
-      } else if (next && expansionSecret(next)) return next; // #435
+      if (!redir.target && i + 1 < tokens.length && isSecretPathArg(stripTrailingPunct(tokens[i + 1]))) i++;
       continue;
     }
 
@@ -1155,14 +1140,14 @@ function launcherCommandString(tokens) {
 // awk through the shared pattern-skipping walk (finding #4), and falls back
 // to the plain per-token walk for everything else (cat, head, redirects,
 // etc.).
-function scanStatementForSecretPath(stmt, ctx, scope) {
+function scanStatementForSecretPath(stmt, ctx, silent) {
   const tokens = tokenize(stmt);
   if (!tokens.length) return null;
 
   const words = tokens.flatMap(splitInputRedirects); // #454
   const nested = extractNestedCommand(words);
   if (nested) {
-    const hit = scanBashForSecretPath(nested, null, nestedScope(scope));
+    const hit = scanBashForSecretPath(nested, null, silent);
     if (hit) return hit;
     // fall through: also scan the wrapper statement's own tokens (e.g. a
     // stray `-f .env` on the wrapper itself) for defence in depth.
@@ -1171,14 +1156,14 @@ function scanStatementForSecretPath(stmt, ctx, scope) {
   // #435: `env -S 'cat .env'`: the payload is scanned as a statement of its own.
   const split = envSplitStatement(tokens);
   if (split) {
-    const hit = scanStatementForSecretPath(split, null, nestedScope(scope));
+    const hit = scanStatementForSecretPath(split, null, silent);
     if (hit) return hit;
   }
 
   // #273: a command carried in a git config value (`-c core.pager="cat .env"`).
   const git = extractGitConfigCommands(tokens);
   for (const text of git.commands) {
-    const hit = scanBashForSecretPath(text, null, nestedScope(scope));
+    const hit = scanBashForSecretPath(text, null, silent);
     if (hit) return hit;
   }
   if (git.unresolved.length) {
@@ -1207,7 +1192,7 @@ function scanStatementForSecretPath(stmt, ctx, scope) {
   // standalone docker-compose/podman-compose binaries) get --env-file's value
   // exempted; every other verb keeps today's behaviour unchanged.
   const exempt = ENV_FILE_EXEMPT_VERBS.has(bin) ? ENV_FILE_EXEMPT_FLAGS : NO_EXEMPT_FLAGS;
-  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, statementSkipIndices(bin, words, scope), ex, verb), verb);
+  const plain = tagExpansionHit(scanTokensForSecretPath(words, exempt, statementSkipIndices(bin, words, silent), ex, verb), verb);
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
@@ -1353,7 +1338,7 @@ function stdinScriptHit(pipe) {
 // an option value, or a `<` redirect target. Returns the offending token
 // (quotes/punctuation not necessarily stripped) or null. Best-effort: not a
 // full shell parser.
-function scanBashForSecretPath(cmd, ctx, scope) {
+function scanBashForSecretPath(cmd, ctx, silent) {
   const work = [{ text: String(cmd), depth: 0 }];
   let bytes = 0;
   for (let w = 0; w < work.length; w++) {
@@ -1383,7 +1368,7 @@ function scanBashForSecretPath(cmd, ctx, scope) {
     for (const entry of entries) {
       // #376: solo il testo di primo livello (w === 0) puo' essere esentato; un cd lo spegne
       if (ctx && CD_RE.test(entry.text)) ctx.cdSeen = true;
-      const hit = scanStatementForSecretPath(entry.text, w === 0 ? ctx : null, w === 0 ? scope : nestedScope(scope));
+      const hit = scanStatementForSecretPath(entry.text, w === 0 ? ctx : null, silent);
       if (hit) return hit;
       const docs = bodies.slice(next, next + countHeredocs(entry));
       next += docs.length;
@@ -1469,7 +1454,7 @@ function detectSecretRead(toolName, toolInput, ctx) {
   if (toolName === 'Bash') {
     const cmd = input.command || '';
     const single = !MULTI_STATEMENT_RE.test(cmd);
-    const hit = scanBashForSecretPath(cmd, single ? ex : null, positionScope(cmd));
+    const hit = scanBashForSecretPath(cmd, single ? ex : null, silentVerbsAllowed(cmd));
     if (hit) return typeof hit === 'object' ? hit : { path: hit }; // object: an unmodelled hit (#273)
     const um = unmodelledSecretPiece(cmd); // a final gate: the precise scan keeps priority
     return um ? { path: um.piece, unmodelled: um.hit } : null;
