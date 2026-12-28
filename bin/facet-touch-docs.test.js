@@ -68,6 +68,7 @@ for (const [i, name] of ['build', 'bug'].entries()) {
   ok(`${name}: pending is read, an exit status is no verdict`, /exit status is not a verdict/.test(gate) && /read `pending` in its output/.test(gate));
   ok(`${name}: by hand, the union of the cites`, /old or the new `Cites:` line/.test(gate) && gate.includes('git -C <working-root> log --no-show-signature --remerge-diff --format=%H --name-only --no-renames <old stamp>..<new stamp>'));
   ok(`${name}: by hand, the ticket's unmerged commits`, /ticket's commits not yet in the old stamp/.test(gate));
+  ok(`${name}: by hand, an uncomparable old stamp asks no reason`, /By hand, the reasons[^\n]*missing, unknown or not an ancestor asks for no reasons: report it as an audit note/.test(gate));
   ok(`${name}: a renamed facet is accounted for under its old name`, /renamed or removed facet\*\* is accounted for under its old name/.test(gate));
 }
 const gates = (rawEngines.match(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm) || []).map((b) => gateOf(b).split('\n').filter((l) => !l.includes('materially altered the codebase')).join('\n'));
