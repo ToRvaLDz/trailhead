@@ -18,16 +18,27 @@
 // or {"status":"no-dashboard"} (write also {"status":"no-access"}). Stored lines that fail the link and outcome rules are
 // counted in `malformed` and never returned.
 //
+// write prints {"status":"ok"|"unchanged","issue","comment","created","set":[n],
+// "removed":[n],"restored":[n],"superseded":[n],"duplicates":[urls]} (--dry-run adds
+// "dryRun":true and writes nothing). Only the lines of the decisions named in the file
+// change, everything else stays byte-identical; the helper sets the date (UTC day).
+// The whole new body is secret-scanned before every write; no guard, no write. There is
+// no lock: two updates at the same instant can lose a line.
+//
 // Every command prints exactly one JSON line on stdout; an error is
 // {"status":"error","reason":"...","written":bool} (never read it as "no record").
 // Exit 0 on an answered status, 1 on an error, 2 on a usage error (stderr).
 
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { spawnSync } = require('child_process');
 const { gitEnv } = require('./trailhead-git-env.js');
+const { loadGuard, secretProblem } = require('./trailhead-issue-body.js');
 
 const DASHBOARD_LABEL = 'trailhead:dashboard';
 const MARKER = '<!-- trailhead:revisit-checks -->';
+const HEADING = '**Revisit checks** (last public lookup per decision)';
 const OUTCOMES = Object.freeze(['met', 'not met', 'unclear']);
 const WRITE_PERMISSIONS = Object.freeze(['ADMIN', 'MAINTAIN', 'WRITE']);
 const MAX_LINK = 300;
@@ -119,6 +130,40 @@ function parseEntries(body, repo) {
 }
 
 const isMarked = (body) => stripCr(body.split('\n')[0]) === MARKER;
+
+// --- splice --------------------------------------------------------------------
+
+const EMPTY_BODY = `${MARKER}\n${HEADING}\n\n`;
+const toSegments = (body) => body.match(/[^\n]*\n|[^\n]+$/g) || [];
+const ownerOf = (segment, repo) => { const e = parseRecord(segment, repo); return e ? e.decision : null; };
+
+// The record lines of one decision, without line endings ('' when it has none).
+const stateOf = (body, decision, repo) => toSegments(body).filter((s) => ownerOf(s, repo) === decision).map(stripCr).join('\n');
+
+// New segments with `lines` inserted before index `at`, keeping a missing final newline.
+function insertLines(segments, at, lines, eol) {
+  const prev = segments[at - 1];
+  if (prev !== undefined && !prev.endsWith('\n')) return [...segments.slice(0, at - 1), prev + eol, lines.join(eol), ...segments.slice(at)];
+  return [...segments.slice(0, at), ...lines.map((l) => l + eol), ...segments.slice(at)];
+}
+
+// changes: Map decision -> new line, or null to remove. Only the lines of those
+// decisions change; duplicates of a set decision collapse onto its first line.
+function splice(body, changes, repo) {
+  const placed = new Set();
+  const kept = toSegments(body).flatMap((segment) => {
+    const decision = ownerOf(segment, repo);
+    if (decision === null || !changes.has(decision)) return [segment];
+    const line = changes.get(decision);
+    if (line === null || placed.has(decision)) return [];
+    placed.add(decision);
+    return [line + segment.slice(stripCr(segment).length)];
+  });
+  const fresh = [...changes].filter(([d, line]) => line !== null && !placed.has(d)).sort((a, b) => a[0] - b[0]).map(([, line]) => line);
+  if (!fresh.length) return kept.join('');
+  const last = kept.reduce((at, segment, i) => (ownerOf(segment, repo) === null ? at : i), -1);
+  return insertLines(kept, last < 0 ? kept.length : last + 1, fresh, body.includes('\r\n') ? '\r\n' : '\n').join('');
+}
 
 // --- tracker reads -------------------------------------------------------------
 
@@ -223,6 +268,54 @@ function findRecord(run, repo, dashboard) {
   return { comment: first || null, duplicates: rest.map((c) => c.url), ignored: marked.length - checked.trusted.length };
 }
 
+// --- tracker writes ------------------------------------------------------------
+
+// { id, url, body } from a REST comment answer, or null.
+function restComment(stdout) {
+  try {
+    const j = JSON.parse(stdout);
+    return Number.isInteger(j.id) && typeof j.html_url === 'string' && typeof j.body === 'string' ? { id: String(j.id), url: j.html_url, body: j.body } : null;
+  } catch { return null; }
+}
+
+// { comment } | { error }.
+function getComment(run, repo, id) {
+  const r = run(['api', `repos/${repo}/issues/comments/${id}`]);
+  if (r.status !== 0) return { error: `reading the comment failed: ${firstLine(r.stderr) || 'exit ' + r.status}` };
+  const comment = restComment(r.stdout);
+  return comment ? { comment } : { error: 'reading the comment returned unexpected JSON' };
+}
+
+// Sends `body` through a private temp file that is always removed: { comment } |
+// { error, written }. A 4xx answer was refused; any other failure may have landed.
+function sendBody(run, args, body, tmpdir) {
+  let dir = null;
+  try {
+    dir = fs.mkdtempSync(path.join(tmpdir || os.tmpdir(), 'trailhead-revisit-checks-'));
+    const file = path.join(dir, 'body.md');
+    fs.writeFileSync(file, body);
+    const r = run([...args, '-F', `body=@${file}`]);
+    if (r.status !== 0) return { error: `writing the comment failed: ${firstLine(r.stderr) || 'exit ' + r.status}`, written: !/HTTP 4\d\d/.test(r.stderr) };
+    const comment = restComment(r.stdout);
+    return comment ? { comment } : { error: 'writing the comment returned unexpected JSON', written: true };
+  } catch (e) {
+    return { error: `could not stage the body in a temp file: ${firstLine(e && e.message)}`, written: false };
+  } finally {
+    if (dir) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort cleanup */ }
+    }
+  }
+}
+
+const createArgs = (repo, issue) => ['api', '--method', 'POST', `repos/${repo}/issues/${issue}/comments`];
+const updateArgs = (repo, id) => ['api', '--method', 'PATCH', `repos/${repo}/issues/comments/${id}`];
+
+// null when the body is clean, else the reason (fail closed).
+function scanProblem(body, guard) {
+  const problem = secretProblem(body, guard);
+  return problem && problem.replace('use the prose fallback', 'nothing written');
+}
+
 // --- commands ------------------------------------------------------------------
 
 function readCommand(run, o, emit) {
@@ -280,7 +373,27 @@ function validateInput(text, repo) {
   return invalid.length ? { invalid } : { set, remove };
 }
 
-function writeCommand(run, o, emit) {
+// The record to write onto: { comment: {id,url,body} | null, duplicates } | { error }.
+function freshRecord(run, repo, dashboard) {
+  const found = findRecord(run, repo, dashboard);
+  if (found.error) return found;
+  if (!found.comment) return { comment: null, duplicates: found.duplicates };
+  const read = getComment(run, repo, found.comment.id);
+  if (read.error) return read;
+  if (!isMarked(read.comment.body)) return { error: 'the comment lost its marker while being read' };
+  return { comment: read.comment, duplicates: found.duplicates };
+}
+
+// What this run wants: the changes to splice and the decisions they name.
+function plan(input, before, date, repo) {
+  const lines = input.set.map((e) => [e.decision, `- ${e.decision} · ${date} · ${e.outcome} · \`${e.link}\``]);
+  const changes = new Map([...lines, ...input.remove.map((n) => [n, null])]);
+  const touched = [...changes.keys()].filter((n) => stateOf(before, n, repo) !== (changes.get(n) || ''));
+  const sorted = (list) => [...list].sort((a, b) => a - b);
+  return { changes, set: sorted(touched.filter((n) => changes.get(n) !== null)), removed: sorted(touched.filter((n) => changes.get(n) === null)) };
+}
+
+function writeCommand(run, o, emit, deps) {
   const fail = (reason, extra = {}) => { emit({ status: 'error', reason, written: false, ...extra }); return 1; };
   const input = validateInput(o.input, o.repo);
   if (input.invalid) return fail('invalid input', { invalid: input.invalid });
@@ -288,7 +401,27 @@ function writeCommand(run, o, emit) {
   if (dashboard.error) return fail(dashboard.error);
   if (dashboard.issue === null) { emit({ status: 'no-dashboard' }); return 0; }
   if (!dashboard.access) { emit({ status: 'no-access' }); return 0; }
-  return fail('write is not implemented');
+  const record = freshRecord(run, o.repo, dashboard);
+  if (record.error) return fail(record.error);
+
+  const before = record.comment ? record.comment.body : EMPTY_BODY;
+  const wanted = plan(input, before, deps.now().toISOString().slice(0, 10), o.repo);
+  const next = splice(before, wanted.changes, o.repo);
+  const done = (status, comment, extra = {}) => {
+    emit({ status, issue: dashboard.issue, comment, created: false, set: [], removed: [], restored: [], superseded: [], duplicates: record.duplicates, ...extra });
+    return 0;
+  };
+  const url = record.comment ? record.comment.url : null;
+  if (next === before) return done('unchanged', url);
+  const problem = scanProblem(next, deps.guard);
+  if (problem) return fail(problem);
+  const report = { created: !record.comment, set: wanted.set, removed: wanted.removed };
+  if (o.dryRun) return done('ok', url, { ...report, dryRun: true });
+
+  const args = record.comment ? updateArgs(o.repo, record.comment.id) : createArgs(o.repo, dashboard.issue);
+  const sent = sendBody(run, args, next, deps.tmpdir);
+  if (sent.error) return fail(sent.error, { written: sent.written });
+  return done('ok', sent.comment.url, report);
 }
 
 // --- cli -----------------------------------------------------------------------
@@ -313,7 +446,7 @@ function parseArgs(argv) {
   return { cmd, repo: values.repo, file: values.file, dryRun };
 }
 
-function main(argv, { gh, stdout, stderr } = {}) {
+function main(argv, { gh, stdout, stderr, guard, now = () => new Date(), tmpdir } = {}) {
   const out = stdout || process.stdout;
   const usage = (message) => { (stderr || process.stderr).write(message + '\n'); return 2; };
   const o = parseArgs(argv || []);
@@ -322,7 +455,8 @@ function main(argv, { gh, stdout, stderr } = {}) {
   if (o.cmd === 'read') return readCommand(gh || defaultGh, o, emit);
   let input;
   try { input = fs.readFileSync(o.file, 'utf8'); } catch (e) { return usage(`usage: cannot read --file ${o.file}: ${e.message}`); }
-  return writeCommand(gh || defaultGh, { ...o, input }, emit);
+  const deps = { guard: guard === undefined ? loadGuard() : guard, now, tmpdir };
+  return writeCommand(gh || defaultGh, { ...o, input }, emit, deps);
 }
 
 module.exports = { main, parseArgs, linkProblem };

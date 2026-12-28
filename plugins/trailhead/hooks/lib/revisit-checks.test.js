@@ -314,4 +314,85 @@ for (const link of ['https://play.google.com/store/apps/details?id=com.example.a
   ok('write: no access is exit 0 and writes nothing', r.code === 0 && t.writes() === 0);
 }
 
+// --- write ---------------------------------------------------------------------
+const changed = (extra = {}) => ({ status: 'ok', issue: 9, comment: commentUrl(1), created: false, set: [], removed: [], restored: [], superseded: [], duplicates: [], ...extra });
+const NEW = rec(451, 'not met', 'https://example.com/changelog', '2026-12-28');
+const NEW_ENTRY = entry(451, { outcome: 'not met' });
+{
+  const t = makeTracker({ comments: [comment(1, 'hello')] });
+  const r = write(t, { set: [entry(500), NEW_ENTRY] });
+  eq('write: creates the comment on the dashboard', r.out, changed({ comment: commentUrl(500), created: true, set: [451, 500] }));
+  eq('write: marker, heading, one line per decision, UTC day', t.comments[1].body, `${bodyOf(NEW, rec(500, 'met', undefined, '2026-12-28'))}\n`);
+  ok('write: posted on the dashboard issue', t.calls.some((c) => c.includes('--method POST repos/o/r/issues/9/comments')));
+  ok('write: no cross-reference syntax in the body', !t.comments[1].body.slice(MARKER.length).includes('#'));
+  ok('write: the temp file is removed', t.files.length === 1 && !fs.existsSync(t.files[0]));
+  ok('write: exit 0', r.code === 0);
+}
+{
+  const before = [MARKER, HEADING, '', 'a note someone added', rec(1), '- 451 junk', rec(451), rec(2, 'unclear'), rec(451, 'unclear'), rec(3), '', 'footer'].join('\r\n');
+  const t = makeTracker({ comments: [comment(1, before)] });
+  const r = write(t, { set: [NEW_ENTRY, entry(9)], remove: [2, 77] });
+  eq('write: reports what changed', r.out, changed({ set: [9, 451], removed: [2] }));
+  eq('write: other lines stay byte-identical, duplicates collapse', t.comments[0].body,
+    [MARKER, HEADING, '', 'a note someone added', rec(1), '- 451 junk', NEW, rec(3), rec(9, 'met', undefined, '2026-12-28'), '', 'footer'].join('\r\n'));
+  ok('write: updated in place, the fresh body read by id first', t.calls.some((c) => c.includes('--method PATCH repos/o/r/issues/comments/1')) && t.kinds.indexOf('get') < t.kinds.indexOf('update'));
+}
+{
+  const t = makeTracker({ comments: [comment(1, bodyOf(NEW))] });
+  const r = write(t, { set: [NEW_ENTRY], remove: [8] });
+  eq('write: nothing to change', r.out, changed({ status: 'unchanged' }));
+  ok('write: unchanged writes nothing', r.code === 0 && t.writes() === 0);
+  const none = makeTracker();
+  const only = write(none, { remove: [8] });
+  ok('write: no comment is created to remove a line', only.out.status === 'unchanged' && only.out.comment === null && none.writes() === 0);
+}
+{
+  const t = makeTracker({ comments: [comment(1, bodyOf(rec(1)))] });
+  const r = write(t, { set: [NEW_ENTRY], remove: [1] }, ['--dry-run'], { guard: undefined });
+  eq('dry-run: same shape, with the real secret guard', r.out, changed({ set: [451], removed: [1], dryRun: true }));
+  ok('dry-run: nothing written', t.writes() === 0 && t.files.length === 0);
+  const fresh = write(makeTracker(), { set: [NEW_ENTRY] }, ['--dry-run'], { guard: undefined });
+  ok('dry-run: says it would create', fresh.out.created === true && fresh.out.comment === null);
+}
+for (const [name, guard] of [['a hit', { scan: () => 'token' }], ['no guard', null], ['a throwing guard', { scan: () => { throw new Error('x'); } }]]) {
+  const t = makeTracker({ comments: [comment(1, bodyOf(rec(1)))] });
+  const r = write(t, { set: [NEW_ENTRY] }, [], { guard });
+  ok(`secret scan: ${name} writes nothing`, r.code === 1 && r.out.status === 'error' && r.out.written === false && t.writes() === 0);
+}
+{
+  const ghp = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+  const t = makeTracker({ comments: [comment(1, bodyOf(`leftover ${ghp}`))] });
+  const r = write(t, { set: [NEW_ENTRY] }, [], { guard: undefined });
+  ok('secret scan: the whole new body is scanned', r.code === 1 && t.writes() === 0 && !r.raw.includes(ghp));
+}
+{
+  const comments = () => [comment(1, bodyOf(rec(1)), { author: 'bob' })];
+  const failures = {
+    'the dashboard lookup': { dashboard: () => res('', 1, 'gh: HTTP 502') },
+    'the comment list': { list: () => res('', 1, 'gh: HTTP 502') },
+    'a permission lookup': { permission: () => http(502, 'Bad Gateway') },
+    'the re-read': { get: () => res('', 1, 'gh: HTTP 502') },
+    'a re-read that lost the marker': { get: () => res(JSON.stringify({ id: 1, html_url: commentUrl(1), body: 'rewritten' })) },
+  };
+  for (const [name, override] of Object.entries(failures)) {
+    const t = makeTracker({ comments: comments(), permissions: { bob: WRITER }, override });
+    const r = write(t, { set: [NEW_ENTRY] });
+    ok(`read before write: a failure of ${name} writes nothing`, r.code === 1 && r.out.status === 'error' && r.out.written === false && t.writes() === 0);
+  }
+}
+{
+  const refusedCall = makeTracker({ override: { create: () => http(403, 'Forbidden') } });
+  const r = write(refusedCall, { set: [NEW_ENTRY] });
+  ok('write failure: a refused call reports written false', r.code === 1 && r.out.written === false);
+  const lost = write(makeTracker({ override: { create: () => res('', 1, 'gh: HTTP 502') } }), { set: [NEW_ENTRY] });
+  ok('write failure: an unknown outcome reports written true', lost.code === 1 && lost.out.written === true);
+  const dir = fs.mkdtempSync(path.join(tmp, 'staging-'));
+  write(makeTracker(), { set: [NEW_ENTRY] }, [], { tmpdir: dir });
+  eq('write: the private temp directory is removed', fs.readdirSync(dir), []);
+  const unstaged = makeTracker();
+  const no = write(unstaged, { set: [NEW_ENTRY] }, [], { tmpdir: path.join(tmp, 'missing') });
+  ok('write: no temp file means nothing written', no.code === 1 && no.out.written === false && unstaged.writes() === 0);
+}
+
+fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`revisit-checks.test.js: ${passed} checks passed`);
