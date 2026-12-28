@@ -17,6 +17,12 @@
 //   - The URL names the ticket's repository (with no -R, gh may default to a remote other
 //     than origin): commits and record are then judged for that one alone, because
 //     `check --gh-repo` records only the bare trailers and its own.
+// Not covered (the written Resolve step is the only protection there):
+//   - the working directory is a submodule or another code repo and the close names with
+//     -R a tickets repo that is not a remote there;
+//   - a superproject that has no bump commit for the ticket yet;
+//   - an unmerged ticket branch closed from the main checkout;
+//   - `cd <worktree> && gh issue close <n>`: judged against the session's directory.
 // Blocks with exit 2 + {"decision":"block",...}; allows everything else. No config key.
 // Crash-safe: any internal error -> allow. Self-contained except for sibling modules and
 // the installed template. Pure functions are exported for tests and trailhead-bash-guards.js.
