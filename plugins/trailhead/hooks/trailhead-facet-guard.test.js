@@ -251,15 +251,15 @@ if (process.platform !== 'win32') {
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 case "$*" in
   *"-R me/r"*) echo "GraphQL: Could not resolve to an issue" >&2; exit 1 ;;
-  "issue view 4 --json labels"*) echo '{"labels":[{"name":"trailhead:bug"}],"url":"https://github.com/o/r/issues/4"}' ;;
+  "issue view 4 --json labels"*) echo '{"labels":[{"name":"trailhead:bug"}],"url":"https://github.com/'"\${URL_REPO:-o/r}"'/issues/4"}' ;;
   "issue list --label trailhead:codebase --state open --json number"*) echo '[{"number":7}]' ;;
   "issue view 7 --json body,updatedAt -R "[oO]/[rR]) cat '${bodyFile}' ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
   const env = { ...ENV, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-  const close = (r, cmd) => spawnSync(process.execPath, [path.resolve(__dirname, 'trailhead-facet-guard.js')], {
-    input: JSON.stringify({ tool_input: { command: cmd }, cwd: r.dir }), encoding: 'utf8', env,
+  const close = (r, cmd, vars = env) => spawnSync(process.execPath, [path.resolve(__dirname, 'trailhead-facet-guard.js')], {
+    input: JSON.stringify({ tool_input: { command: cmd }, cwd: r.dir }), encoding: 'utf8', env: vars,
   });
   // origin = the fork me/r, upstream = o/r; one commit per trailer.
   const mkfork = (...trailers) => {
@@ -276,14 +276,14 @@ esac
     return { ...r, head };
   };
   // Blocked, then the printed command run for real, then the same close again.
-  const cycle = (r, cmd, ghRepo = 'o/r') => {
-    const first = close(r, cmd);
+  const cycle = (r, cmd, vars = env) => {
+    const first = close(r, cmd, vars);
     if (first.status !== 2) return `first close not held (exit ${first.status})`;
     const printed = /^Run: (.*)$/m.exec(JSON.parse(first.stdout).reason)[1];
-    if (!printed.endsWith(` --gh-repo ${ghRepo}`)) return `printed ...${printed.slice(printed.indexOf(' --floor'))}`;
-    const run = spawnSync('sh', ['-c', printed], { encoding: 'utf8', env });
+    if (!printed.endsWith(' --gh-repo o/r')) return `printed ...${printed.slice(printed.indexOf(' --floor'))}`;
+    const run = spawnSync('sh', ['-c', printed], { encoding: 'utf8', env: vars });
     if (run.status !== 0) return `printed command failed: ${run.stdout.trim()}`;
-    const again = close(r, cmd);
+    const again = close(r, cmd, vars);
     return again.status === 0 && !again.stdout ? null : `still held after the check: ${again.stdout}`;
   };
   const failures = [];
@@ -293,6 +293,8 @@ esac
   expect('mix with the fork\'s own #4', cycle(mkfork('Refs: o/r#4', 'Refs: me/r#4'), 'gh issue close 4'));
   expect('literal -R with the mix', cycle(mkfork('Refs: o/r#4', 'Refs: me/r#4'), 'gh issue close 4 -R o/r'));
   expect('-R in another case', cycle(mkfork('Refs: o/r#4'), 'gh issue close 4 -R O/R'));
+  // GitHub's spelling of the repository differs in case from the remote and the trailers.
+  expect('URL in another case', cycle(mkfork('Refs: o/r#4'), 'gh issue close 4', { ...env, URL_REPO: 'O/R' }));
   const own = close(mkfork('Refs: me/r#4'), 'gh issue close 4');
   expect('only the fork\'s own #4', own.status === 0 && !own.stdout ? null : `held: ${own.stdout}`);
   ok(`fork clone:\n${failures.join('\n')}`, failures.length === 0);

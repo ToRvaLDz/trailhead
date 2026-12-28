@@ -202,12 +202,17 @@ function issueUrl(text) {
   return m ? { n: Number(m[2]), repo: m[1] } : null;
 }
 
-// The ticket's repository as the looked-up issue URL spells it, or null without one. A
-// literal repo that differs by more than case (a renamed repository) is kept as written.
-function ticketRepo(url, named) {
+// The one spelling of the ticket's repository to judge and print, or null without an issue
+// URL. `git log --grep` is case-sensitive: among the spellings of the URL's repository, the
+// one whose trailers add commits wins, else the URL's. A literal repo that differs by more
+// than case (a renamed repository) is kept as written.
+function ticketRepo(url, named, remotes, commitsFor) {
   const found = issueUrl(url);
   if (!found) return null;
-  return named && named.toLowerCase() !== found.repo.toLowerCase() ? named : found.repo;
+  const same = (r) => r.toLowerCase() === found.repo.toLowerCase();
+  if (named && !same(named)) return named;
+  const spellings = [found.repo, named, ...remotes].filter((r) => r && same(r));
+  return spellings.reduce((best, r) => (commitsFor(r).length > commitsFor(best).length ? r : best));
 }
 
 // The ticket number and URL repo of a close target, or null.
@@ -268,7 +273,7 @@ function closeVerdict(close, o) {
   if (!res || res.error) return advisory(ticket.n, broad.found.why, (res && res.error) || 'no answer');
   if (!isGated(labelNames(res.labels)) || !res.codebase) return null;
   // Judge for the ticket's repository alone, so the printed command clears the finding.
-  const repo = ticketRepo(res.url, named);
+  const repo = ticketRepo(res.url, named, remotes, (r) => touch.refsCommits(top, ticket.n, [r]));
   const { commits, found } = repo ? judge([repo]) : broad;
   if (!found) return null;
   return blockVerdict({
