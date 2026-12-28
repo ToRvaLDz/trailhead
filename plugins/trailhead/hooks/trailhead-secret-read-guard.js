@@ -164,10 +164,12 @@
 //
 // #455: a secret named without its literal name is blocked as unmodelled, never emulated
 // (lib/indirect-secret-names.js). glob-secret-name: an operand whose last segment starts with
-// `.env` / `.secrets`, goes on with an unquoted glob or brace group and can name a secret file
-// (not for `ls` / `find` operands). variable-secret-name: an operand whose last segment is exactly
-// `$NAME` / `${NAME}` of a name assigned such a value anywhere in the command. No value substitution,
-// chaining or ordering.
+// `.env` / `.secrets` and goes on with an unquoted `*`, `?`, `[` or comma brace group, unless it
+// plainly ends as a template; not for the operands of a bare `ls` / `find`. The gates behind a
+// wrapper, a launcher, a script on stdin and the unmodelled one apply the same rule.
+// variable-secret-name: an operand whose last segment is exactly `$NAME` / `${NAME}` of a name
+// assigned such a value, or a secret default (`f=${F:-.env}`), anywhere in the command. No value
+// substitution, chaining or ordering.
 //
 // Deliberately best-effort on the Bash leg, like the sibling guards: not a
 // full shell parser. It does not care about `cd` shape at all (that is
@@ -332,7 +334,7 @@ const INDIRECT_SHAPES = {
   glob: {
     id: 'glob-secret-name',
     label: 'a glob or brace pattern that can name a secret file',
-    hint: 'name each file plainly (a secret file cannot be read by the agent)',
+    hint: "quote it if it is text (`--exclude='.env*'`), otherwise name each file plainly (a secret file cannot be read by the agent)",
   },
   variable: {
     id: 'variable-secret-name',
@@ -346,7 +348,7 @@ const INDIRECT_SHAPES = {
 function indirectName(word, bin, names, glob) {
   const markers = [UPLOAD_AT_RE, UPLOAD_NAME_EQ_RE, ...(NAME_AT_VERBS.has(bin) ? [UPLOAD_NAME_AT_RE] : [])];
   try {
-    return loadIndirectLib()?.indirectSecretName(word, { names, markers, glob, isSecretName: isSecretBasename }) || null;
+    return loadIndirectLib()?.indirectSecretName(word, { names, markers, glob }) || null;
   } catch {
     return null;
   }
@@ -369,7 +371,8 @@ function listingIndices(words) {
 // Adds the names this statement assigns a secret-looking value to `found`.
 function collectAssignments(words, found) {
   try {
-    const deps = { isSecretName: isSecretBasename, isSecretPath: isSecretPathArg };
+    // a value that is, or whose default is, a secret name
+    const deps = { isSecretPath: (value) => isSecretPathArg(value) || expansionSecret(value) };
     for (const name of loadIndirectLib()?.secretAssignments(words, deps) || []) found.add(name);
   } catch {
     // only the variable check is lost
@@ -381,7 +384,7 @@ function collectAssignments(words, found) {
 function tagExpansionHit(hit, bin, names = NO_NAMES) {
   if (!hit || typeof hit === 'object') return hit;
   if (isSecretPathArg(hit) || isSecretUpload(hit, bin)) return hit;
-  const indirect = !expansionSecret(hit) && indirectHit(hit, bin, names, true);
+  const indirect = indirectHit(hit, bin, names, true);
   return indirect || { path: hit, unmodelled: EXPANSION_UNMODELLED(hit) };
 }
 
@@ -1272,7 +1275,7 @@ function scanStatementForSecretPath(stmt, ctx, opts) {
     const args = words.slice(1);
     const walk = (list, matches) => scanArgsSkippingPattern(list, SEARCH_VERB_CONFIG[bin], matches);
     // the walk gives no index, so the glob rule walks a copy with the `ls` / `find` operands blanked
-    const unlisted = args.map((w, k) => (listed.has(k + 1) && !w.startsWith('-') ? '_' : w));
+    const unlisted = args.map((w, k) => (listed.has(k + 1) ? '_' : w));
     const hit = walk(args, (t) => isSecretPathArg(t) || expansionSecret(t) || !!indirectName(t, verb, names, false))
       || walk(unlisted, (t) => !!indirectName(t, verb, NO_NAMES, true)); // glob only
     return tagExpansionHit(hit, verb, names);
@@ -1291,11 +1294,11 @@ function scanStatementForSecretPath(stmt, ctx, opts) {
   if (plain) return plain;
   // #316: only when a secret-looking piece sits in the statement (`timeout 5 bash -c 'echo hi'` stays allowed).
   const wrapped = wrappedNestedShell(tokens);
-  const piece = wrapped && crudeSecretPiece(wrapped);
+  const piece = wrapped && secretPiece(wrapped);
   if (piece) return { path: piece, unmodelled: WRAPPED_SHELL_UNMODELLED(wrapped) };
   // #435: the command string of a launcher, next to a secret-looking piece.
   const str = launcherCommandString(tokens);
-  const strPiece = str && crudeSecretPiece(str);
+  const strPiece = str && secretPiece(str);
   return strPiece ? { path: strPiece, unmodelled: LAUNCHER_STRING_UNMODELLED(tokens.join(' ')) } : null;
 }
 
@@ -1420,7 +1423,7 @@ function stdinScriptHit(pipe) {
     if (!fed) continue;
     if (texts === undefined) { // the joined text and its piece are computed once per pipe
       texts = pipe.map((p) => p.text).join(' | ');
-      piece = crudeSecretPiece(texts);
+      piece = secretPiece(texts);
     }
     if (piece) return { path: piece, unmodelled: STDIN_SCRIPT_UNMODELLED(texts) };
   }
@@ -1517,6 +1520,27 @@ function crudeSecretPiece(text) {
   return crudeSecretToken(String(text).replace(/\\\n/g, '').replace(/["'`]/g, ''));
 }
 
+// #455: the glob / brace rule over a text a gate cannot follow. Quotes still mark a pattern as
+// text, one layer in: a quoted word holding spaces is read as a script (`bash -c 'cat .env*'`).
+// A redirect operator or `name=` glued in front of a file name.
+const PIECE_PREFIX_RE = /^(?:(?:\d*|&)[<>]+|[\w.-]+=)/;
+
+function patternPiece(text, unwrap = true) {
+  for (const { text: stmt } of splitStatementsWithSeparators(text)) {
+    for (const word of tokenize(stmt).flatMap(splitInputRedirects)) {
+      const script = unwrap ? shellUnquote(word) : '';
+      const piece = /\s/.test(script)
+        ? patternPiece(script, false)
+        : indirectName(stripTrailingPunct(word).replace(PIECE_PREFIX_RE, ''), '', NO_NAMES, true)?.sample;
+      if (piece) return piece;
+    }
+  }
+  return null;
+}
+
+// What the gates look for: a literal secret piece, or a pattern that names a secret file.
+const secretPiece = (text) => crudeSecretPiece(text) || patternPiece(text);
+
 // A construct the guard cannot interpret (eval, source / `.`, a bash 5.3 `${ cmd; }`,
 // printf -v, a function definition, an alias, a quoted gh api body key, a backslash-newline
 // inside a word) next to a secret-looking piece: { hit, piece } or null. The piece only has
@@ -1532,7 +1556,7 @@ function unmodelledSecretPiece(cmd) {
   }
   for (const hit of lib.findUnmodelled(cmd)) {
     if (hit.id === 'api-field') continue; // a body-write concern (body-guard), not a read
-    const piece = crudeSecretPiece(hit.stmt) || crudeSecretPiece(hit.payload);
+    const piece = secretPiece(hit.stmt) || secretPiece(hit.payload);
     if (piece) return { hit, piece };
   }
   return null;

@@ -16,19 +16,23 @@ const kind = (word, extra) => judge(word, extra)?.kind;
 
 // --- patterns ---
 for (const word of [
-  '.env*', 'app/.env*', '.ENV*', '.env??', '.env[.]local', '.env.[a-z]', '.env[.][1-9]', '.env[.][!a-z]', '.env[.]q[7]', '.env{,.local}', '.env.{local,example}',
-  '.env.{1..3}', '.env*example', '.env.example*', '.secrets*', '.secrets{,.bak}', '.env{,{.a,.b}}', '"app"/.env*',
-  '".env"*', 'host:.env*', '@.env*', '.env{,.x}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', '{app,lib}/.env*',
+  '.env*', 'app/.env*', '.ENV*', '.env?', '.env??', '.env[', '.env[.]local', '.env.[a-z]', '.env{,.local}',
+  '.env.{local,example}', '.env*example', '.env.example*', '.env.example{,.bak}', '.secrets*', '.secrets{,.bak}',
+  '.secrets.*', '.envrc*', '.environment*', '.env{,{.a,.b}}', '.env.{a,{example}}', '.env.{example,x}{1..3}*',
+  '.env{1..3}*', '"app"/.env*', '".env"*', 'host:.env*', '@.env*', '{app,lib}/.env*', '$".env"*',
 ]) ok(`pattern ${word}`, kind(word) === 'glob');
 
 for (const word of [
   '.env', '.env.local', '".env*"', "'.env*'", '.env\\*', '"@.env*"', '.env.{example,sample}', '.env*.example',
-  '.env.*.sample', '.env?', '.environment*', '.envrc*', '.secrets.*', '.env[', '.env{}', '.env$?', '.env${x}',
-  '.e*', '.*', '*', '{.env,x}', '.env.example{,}', '.env*/config',
+  '.env.*.sample', '.env?.TEMPLATE', '.env*.dist', '.env.{a.example,b.sample}', '.env.{a,{b,c}}.example', '.env.example{,}',
+  '.env{}', '.env{a}', '.env{1..3}', '.secrets{a..c}', '.env$?', '.env$*', '.env${x}', '.env${x,,}', '.env${x[*]}', '.e*', '.*',
+  '*', '{.env,x}', '.env*/config', '"\\.env"*', ".env'*'", '.env${x:-{a,b}}',
 ]) ok(`no pattern ${word}`, !judge(word));
 
 ok('cut brace is restored in the sample', judge('.env{,.local').sample === '.env{,.local}');
+ok('a quoted brace is not restored', judge('.env*\\{').sample === '.env*\\{');
 ok('glob off skips the pattern rule', !judge('.env*', { glob: false }));
+ok('the upload suffix is cut', kind('@$f;type=text/plain') === 'variable');
 
 // --- variables ---
 for (const word of ['$f', '"$f"', '${f}', '${f', 'dir/$f', '"$d/${f}"', '@$f', '"@$f"', 'host:$f']) {
@@ -43,12 +47,16 @@ ok('cut variable is restored in the sample', judge('${f').sample === '${f}');
 const assigned = (line) => secretAssignments(line.split(' '), { isSecretName, isSecretPath }).join();
 for (const line of [
   'f=.env', 'f="app/.env"', 'f=.env*', 'f=".env*"', 'f=.env{,.local}', 'f+=.env', '(f=.env)', 'export f=.env',
-  'local -r f=.env', 'declare f=.env', 'readonly f=.env', 'typeset -x f=.env', 'then f=.env', '{ f=.env', 'a=1 f=.env',
+  'local -r f=.env', '(export f=.env', 'declare f=.env', 'readonly f=.env', 'typeset -x f=.env', 'then f=.env', '{ f=.env', 'a=1 f=.env',
   '*) f=.env', 'export A=1 f=.env',
 ]) ok(`assigns ${line}`, assigned(line) === 'f');
-for (const line of ['f=.env.example', 'f=README.md', 'f=$g', 'echo f=.env', 'f=${1:-.env}', 'make ENV_FILE=.env']) {
+for (const line of ['f=.env.example', 'f=README.md', 'f=$g', 'echo f=.env', 'make ENV_FILE=.env']) {
   ok(`no assignment ${line}`, assigned(line) === '');
 }
+
+// whether a value names a secret is the caller's `isSecretPath` (the guard also reduces defaults)
+ok('a value the caller calls secret is collected',
+  secretAssignments(['f=${1:-.env}'], { isSecretName, isSecretPath: () => true }).join() === 'f');
 
 // --- ls / find operands ---
 const listed = (line) => {
@@ -57,7 +65,14 @@ const listed = (line) => {
 };
 for (const [line, expected] of [
   ['ls -la .env*', '-la .env*'],
-  ['/bin/ls .env*', '.env*'],
+  ['/bin/ls .env*', ''],
+  ['./scripts/find .env*', ''],
+  ['X=/usr/bin/find cat .env*', ''],
+  ['> ls cat .env*', ''],
+  ['< ls cat .env*', ''],
+  ['x=$(ls) ls .env*', '.env*'],
+  ['x=$(ls $(pwd) .env*)', '$(pwd) .env*)'],
+  ['x=$(cat ls .env*)', ''],
   ['if ls .env*', '.env*'],
   ['LC_ALL=C ls .env*', '.env*'],
   ['(ls .env*)', '.env*)'],
@@ -66,6 +81,8 @@ for (const [line, expected] of [
   ['echo `ls .env*` .env*', '.env*`'],
   ['cat $(ls -d app)/.env*', '-d'],
   ['ls x ) cat .env*', 'x )'],
+  ['ls x ) y ) find .env*', 'x ) .env*'],
+  ['echo `x `ls .env*', ''],
   ['echo $( ls .env* )', '.env* )'],
   ['x=$( find .env* )', '.env* )'],
   ['cat <( ls .env* )', '.env* )'],
