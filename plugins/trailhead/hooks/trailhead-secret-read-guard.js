@@ -163,10 +163,10 @@
 // '..'`, `timeout 5 parallel ..`, a shell fed by a pipe behind `sudo`): an accepted limit (#226 stop criterion).
 //
 // #455: a secret named without its literal name is blocked as unmodelled, never emulated
-// (lib/indirect-secret-names.js). glob-secret-name: an operand whose last segment starts with
-// `.env` / `.secrets` and goes on with an unquoted `*`, `?`, `[` or comma brace group, unless it
-// plainly ends as a template; not for the operands of a bare `ls` / `find`. The gates behind a
-// wrapper, a launcher, a script on stdin and the unmodelled one apply the same rule.
+// (lib/indirect-secret-names.js). glob-secret-name: an operand whose last segment has an unquoted
+// `*`, `?`, `[` or comma brace group right after `.env` / `.secrets`, or anywhere after `.env.`,
+// unless it plainly ends as a template; not for the operands of a bare `ls` / `find`. The gates
+// behind a wrapper, a launcher, a script on stdin and the unmodelled one apply the same rule.
 // variable-secret-name: an operand whose last segment is exactly `$NAME` / `${NAME}` of a name
 // assigned such a value, or a secret default (`f=${F:-.env}`), anywhere in the command. No value
 // substitution, chaining or ordering.

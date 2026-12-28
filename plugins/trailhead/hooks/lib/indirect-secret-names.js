@@ -44,12 +44,13 @@ const closeBraces = (chars) => [...chars, ...Array.from({ length: cutBraces(char
 
 const TEMPLATE_END_RE = /\.(example|sample|template|dist)$/i;
 
-// One pass over a segment's unquoted characters: whether it holds a glob (`*`, `?`, `[`) or a comma
-// brace group, and the group that ends it. `${..}` and the parameter after a `$` are neither.
+// One pass over a segment's unquoted characters: where its first glob (`*`, `?`, `[`) or comma brace
+// group starts (Infinity: none), and the group that ends it. `${..}` and the parameter after a `$`
+// are neither.
 function scanPattern(segment) {
   const open = []; // { from, param, commas }
   let params = 0;
-  let glob = false;
+  let first = Infinity;
   let ending = null;
   for (let i = 0; i < segment.length; i++) {
     const x = segment[i];
@@ -61,13 +62,13 @@ function scanPattern(segment) {
       const group = open.pop();
       if (group.param) params--;
       else if (group.commas.length && !params) {
-        glob = true;
+        first = Math.min(first, group.from - 1);
         if (i === segment.length - 1) ending = group;
       }
     } else if (isLive(x, ',') && open.length) open[open.length - 1].commas?.push(i);
-    else if (!params && x.q === null && '*?['.includes(x.c)) glob = true;
+    else if (!params && x.q === null && '*?['.includes(x.c)) first = Math.min(first, i);
   }
-  return { glob, ending };
+  return { first, ending };
 }
 
 // Every name the segment stands for plainly is a template: it ends in a template suffix, or each
@@ -79,12 +80,15 @@ function isTemplate(segment, group) {
   return cuts.slice(1).every((to, k) => TEMPLATE_END_RE.test(head + plain(segment.slice(cuts[k] + 1, to))));
 }
 
-// A segment that starts with the literal `.env` / `.secrets` and goes on with a pattern.
+// A segment that starts with a pattern right after the literal `.env` / `.secrets`, or holds one
+// anywhere after `.env.`: the only ones that can name a secret file.
 function isSecretPattern(segment) {
   const head = /^\.(env|secrets)/i.exec(plain(segment));
   if (!head) return false;
-  const { glob, ending } = scanPattern(segment);
-  return glob && !isTemplate(segment, ending);
+  const { first, ending } = scanPattern(segment);
+  const dotted = head[1].toLowerCase() === 'env' && segment[head[0].length]?.c === '.';
+  const named = first === head[0].length || (dotted && first < Infinity);
+  return named && !isTemplate(segment, ending);
 }
 
 const lastSegment = (chars) => chars.slice(chars.findLastIndex((x) => x.c === '/') + 1);

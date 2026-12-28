@@ -18,15 +18,15 @@ const kind = (word, extra) => judge(word, extra)?.kind;
 for (const word of [
   '.env*', 'app/.env*', '.ENV*', '.env?', '.env??', '.env[', '.env[.]local', '.env.[a-z]', '.env{,.local}',
   '.env.{local,example}', '.env*example', '.env.example*', '.env.example{,.bak}', '.secrets*', '.secrets{,.bak}',
-  '.secrets.*', '.envrc*', '.environment*', '.env{,{.a,.b}}', '.env.{a,{example}}', '.env.{example,x}{1..3}*',
-  '.env{1..3}*', '"app"/.env*', '".env"*', 'host:.env*', '@.env*', '{app,lib}/.env*', '$".env"*',
+  '.env.loc*', '.env.a*b', '.env*{a,b}', '.ENV.loc*', '.env{,{.a,.b}}', '.env.{a,{example}}', '.env.{example,x}{1..3}*',
+  '"app"/.env*', '".env"*', 'host:.env*', '@.env*', '{app,lib}/.env*', '$".env"*',
 ]) ok(`pattern ${word}`, kind(word) === 'glob');
 
 for (const word of [
   '.env', '.env.local', '".env*"', "'.env*'", '.env\\*', '"@.env*"', '.env.{example,sample}', '.env*.example',
   '.env.*.sample', '.env?.TEMPLATE', '.env*.dist', '.env.{a.example,b.sample}', '.env.{a,{b,c}}.example', '.env.example{,}',
   '.env{}', '.env{a}', '.env{1..3}', '.secrets{a..c}', '.env$?', '.env$*', '.env${x}', '.env${x,,}', '.env${x[*]}', '.e*', '.*',
-  '*', '{.env,x}', '.env*/config', '"\\.env"*', ".env'*'", '.env${x:-{a,b}}',
+  '*', '{.env,x}', '.env*/config', '.envrc*', '.environment*', '.secrets.*', '.env-*', '.env{1..3}*', '.envrc{,.bak}', '"\\.env"*', ".env'*'", '.env${x:-{a,b}}',
 ]) ok(`no pattern ${word}`, !judge(word));
 
 ok('cut brace is restored in the sample', judge('.env{,.local').sample === '.env{,.local}');
