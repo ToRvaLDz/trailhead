@@ -61,6 +61,7 @@ for (const [i, name] of ['build', 'bug'].entries()) {
   for (const form of ['patched (<file>: <why>; <file>: <why>)', 'restamped, no change (<file>: <why>; <file>: <why>)', 'moved by #<n>', 'moved by <owner>/<name>#<n>']) {
     ok(`${name}: line form ${form}`, gate.includes(`\`Codebase: <facet> ${form}\``));
   }
+  ok(`${name}: one own line, and either kind beside a \`moved by\` line`, /exactly one `Codebase:` line of its own[^)]*also a `moved by` line, and then either kind is accepted/.test(gate));
   ok(`${name}: the re-check repeats both flags`, gate.includes('with the same `--before` and `--comment-file`'));
   ok(`${name}: the supplement passes both comment files`, gate.includes('--comment-file <posted> --comment-file <supplement>'));
   ok(`${name}: a lost JSON leaves the earlier changes to a look by hand`, /Lost saved JSON[^\n]*`--comment-file` alone[^\n]*by hand/.test(gate));
