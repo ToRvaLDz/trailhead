@@ -542,10 +542,12 @@ function recordCheck(o, result) {
 }
 
 // A comment judged without the baseline does not check the changes since the old stamps, and
-// clears the record of facets it never saw: both are said, neither blocks.
-function uncheckedWarning(o, dropped) {
+// clears the record of facets it never saw (it judges only the flagged ones): both are said,
+// neither blocks.
+function uncheckedWarning(o, dropped, flagged) {
   if (!o.commentFiles.length || o.before) return null;
-  const gone = dropped.length ? `; no longer recorded as pending: ${dropped.join(', ')}` : '';
+  const unseen = dropped.filter((name) => !flagged.some((f) => f.name === name));
+  const gone = unseen.length ? `; no longer recorded as pending: ${unseen.join(', ')}` : '';
   return `no --before: the lines were judged, but the changes since the old stamps were not checked${gone}`;
 }
 
@@ -674,7 +676,7 @@ function main(argv, { gh, stdout, guard, tmpdir, firstEditDelta2, cwd } = {}) {
     if (o.command === 'check') {
       const result = check(o, io);
       const { dropped, failure } = recordCheck(o, result);
-      const warnings = [uncheckedWarning(o, dropped), failure].filter(Boolean);
+      const warnings = [uncheckedWarning(o, dropped, result.flagged), failure].filter(Boolean);
       emit(warnings.length ? { ...result, warnings } : result);
       return 0;
     }

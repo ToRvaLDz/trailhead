@@ -523,7 +523,7 @@ const restampArgs = (s, facetName, stamp, reasons) => ['restamp', '--repo', s.di
   const moved = save(`${YES}\nCodebase: Wye moved by #7\n`);
   eq('supplement: a `moved by` line of the posted comment survives', names(final(wMoved, ['nothing'], ['--before', before, '--comment-file', moved]).json.pending), []);
   // without --before the lines are still judged, and the output says what was not checked
-  final(wMoved, [YES]); // Wye is recorded as pending, and a run without --before never judges it
+  final(wMoved, ['none']); // Alpha and Wye are recorded as pending; a run without --before judges Alpha only
   const bare = final(patched, ['Codebase: Alpha patched'], []);
   eq('no --before: judged on the lines alone', [names(bare.json.pending), bare.json.warnings.length], [[], 1]);
   ok('no --before: warns that earlier changes were not checked', /--before/.test(bare.json.warnings[0]));
