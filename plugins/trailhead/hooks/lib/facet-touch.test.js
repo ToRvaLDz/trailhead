@@ -788,11 +788,11 @@ if (!signingKit) {
   const side = commit(s.dir, { 'side.js': 's\n' }, 'side only');
   git(s.dir, ['checkout', '-q', 'main']);
   const tip = commit(s.dir, { 'x.js': 'x1\n' }, 'own', 395);
-  const t = makeTracker(bodyOf(facet('None', null, ['x.js']), facet('Unknown', 'deadbee', ['x.js']), facet('Side', side, ['x.js'])));
+  const t = makeTracker(bodyOf(facet('None', null, ['x.js']), facet('Unknown', 'deadbee', ['x.js']), facet('Side', side, ['x.js']), facet('Paths', 'deadbee', ['nowhere/x.js'])));
   const r = run(argsOf(s, tip), t);
-  eq('uncompared: missing, unknown, not an ancestor', r.json.uncompared.map((u) => `${u.name}:${u.reason}`), ['None:unstamped', 'Unknown:unknown', 'Side:not-ancestor']);
+  eq('uncompared: missing, unknown, not an ancestor', r.json.uncompared.map((u) => `${u.name}:${u.reason}`), ['None:unstamped', 'Unknown:unknown', 'Side:not-ancestor', 'Paths:unknown']);
   eq('uncompared: no file is asked for', r.json.reasons, []);
-  ok('uncompared: the audit line names them', /cannot be compared/.test(r.json.audit) && /Side: not-ancestor/.test(r.json.audit));
+  ok('uncompared: the audit line names them', /cannot be compared/.test(r.json.audit) && /Side: not-ancestor/.test(r.json.audit) && /Paths: unknown/.test(r.json.audit));
 }
 
 for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });

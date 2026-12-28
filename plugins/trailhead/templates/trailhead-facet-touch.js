@@ -240,7 +240,9 @@ const listOf = (entries) => entries.map((e) => `${e.name}: ${e.reason}`).join(',
 function auditOf(uncheckable, uncompared) {
   const notes = [];
   if (uncheckable.length) notes.push(`${uncheckable.length} facet(s) cannot be checked against files (${listOf(uncheckable)}): run the trailhead audit verb to backfill them`);
-  const unnamed = uncompared.filter((u) => !uncheckable.some((c) => c.name === u.name));
+  // an unstamped facet is already in the first sentence for that very reason
+  const named = (u) => u.reason === 'unstamped' && uncheckable.some((c) => c.name === u.name && c.reason === 'unstamped');
+  const unnamed = uncompared.filter((u) => !named(u));
   if (unnamed.length) notes.push(`${unnamed.length} facet(s) have an old stamp that cannot be compared (${listOf(unnamed)}): no reason is asked for their earlier changes`);
   return notes.length ? notes.join('. ') : null;
 }
