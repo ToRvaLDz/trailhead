@@ -10,6 +10,11 @@
 //   select  --repo <dir> --issue <codebase n> [--file <path>]... [--text-file <file>]
 //           [--gh-repo <owner/name>]       (read-only: the Plan step's by-file facet filter)
 //
+// Every successful `check` (and only `check`) is recorded in the gitignored
+// .trailhead/facet-check.json of the main checkout, one entry per ticket: its commit set,
+// the pending facet names and the time. hooks/trailhead-facet-guard.js reads it before
+// `gh issue close`. A failed record adds a `warnings` entry and changes nothing else.
+//
 // The ticket's commits carry `Refs: #<n>` or, with --gh-repo, `Refs: <owner/name>#<n>`.
 // Both count in every checkout: in another repo (a submodule) a bare `#<n>` could be an
 // issue of that repo, but listing one commit too many is safer than missing the ticket's.
@@ -27,6 +32,10 @@ const { execFileSync } = require('child_process');
 const { gitEnv } = require('./trailhead-git-env.js');
 const { sanitizeToken, citedTokens, facetStatus, makeCtx } = require('./trailhead-audit-walk.js');
 const { facetsOf, applyOp, guardedWrite, readIssue, defaultGh } = require('./trailhead-issue-body.js');
+const { RUNTIME_DIR, prepareRuntimeFile } = require('./trailhead-runtime-dir.js');
+
+const RECORD_FILE = 'facet-check.json';
+const RECORD_KEEP = 20;
 
 const SHA_RE = /^[0-9a-f]{7,40}$/;
 const STAMP_LINE_RE = /^_as of [0-9a-f]{7,40}_$/;
@@ -67,14 +76,23 @@ function trailersOf({ ticket, ghRepo }) {
 // Literal text inside a basic regexp (there `+ ? ( ) { } |` are plain characters).
 const literal = (text) => text.replace(/[\\.*[\]^$]/g, '\\$&');
 
-// The ticket's commits: exactly the Ticket diff command (anchored Refs trailer line, one
-// --grep per form: git ORs them). Throws when there are none.
-function commitsOf(o, purpose) {
-  const { repo } = o;
-  const trailers = trailersOf(o);
+// Commits at HEAD carrying any of these trailer lines: exactly the Ticket diff command
+// (anchored Refs trailer line, one --grep per form: git ORs them).
+function commitsWith(repo, trailers) {
   // --no-show-signature (here and in touchedOf): log.showSignature=true would print signature checks on stdout, parsed as data.
   const out = git(repo, ['log', '--no-show-signature', '--reverse', '--basic-regexp', ...trailers.map((t) => `--grep=^${literal(t)}$`), '--format=%H', 'HEAD']);
-  const commits = out.split('\n').filter(Boolean);
+  return out.split('\n').filter(Boolean);
+}
+
+// The ticket's commit set for one or more ticket repositories (bare trailer always).
+function refsCommits(repo, ticket, ghRepos = []) {
+  return commitsWith(repo, [`Refs: #${ticket}`, ...ghRepos.map((r) => `Refs: ${r}#${ticket}`)]);
+}
+
+// The ticket's commits. Throws when there are none.
+function commitsOf(o, purpose) {
+  const trailers = trailersOf(o);
+  const commits = commitsWith(o.repo, trailers);
   if (!commits.length) throw new Fail(`no commit carries ${trailers.map((t) => `"${t}"`).join(' or ')}: nothing to ${purpose} against`);
   return commits;
 }
@@ -232,6 +250,51 @@ function check(o, io) {
   };
 }
 
+// --- record ------------------------------------------------------------------------------
+// The main checkout of `repo`: a linked worktree shares its git common dir.
+function mainCheckout(repo) {
+  const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
+  if (path.basename(common) === '.git') return path.dirname(common);
+  return git(repo, ['rev-parse', '--show-toplevel']).trim();
+}
+
+const recordPath = (repo) => path.join(mainCheckout(repo), RUNTIME_DIR, RECORD_FILE);
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// The records keyed by ticket number; a missing or corrupt file is empty.
+function readRecords(file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return isObject(data) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+// Atomic write of this run's entry plus the latest others. Null, or the warning text.
+function recordCheck(o, result) {
+  let tmp = null;
+  try {
+    const file = recordPath(o.repo);
+    prepareRuntimeFile(file);
+    const key = String(o.ticket);
+    const entry = { commits: result.commits, pending: result.pending.map((p) => p.name), checkedAt: new Date().toISOString() };
+    const time = (v) => String((v && v.checkedAt) || '');
+    const others = Object.entries(readRecords(file))
+      .filter(([k]) => k !== key)
+      .sort(([, a], [, b]) => time(b).localeCompare(time(a)))
+      .slice(0, RECORD_KEEP - 1);
+    tmp = `${file}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries([[key, entry], ...others]), null, 2) + '\n');
+    fs.renameSync(tmp, file);
+    return null;
+  } catch (err) {
+    if (tmp) { try { fs.unlinkSync(tmp); } catch { /* pulizia best effort */ } }
+    return `could not record this check in ${RUNTIME_DIR}/${RECORD_FILE}: ${(err && err.message) || err}`;
+  }
+}
+
 // --- restamp -----------------------------------------------------------------------------
 function parseReason(reason) {
   const i = String(reason || '').indexOf(': ');
@@ -350,7 +413,12 @@ function main(argv, { gh, stdout, guard, tmpdir, firstEditDelta2, cwd } = {}) {
     const o = parseArgs(argv || []);
     o.repo = path.resolve(cwd || process.cwd(), o.repo);
     const io = { gh: gh || defaultGh, guard, tmpdir, firstEditDelta2 };
-    if (o.command === 'check') { emit(check(o, io)); return 0; }
+    if (o.command === 'check') {
+      const result = check(o, io);
+      const warning = recordCheck(o, result);
+      emit(warning ? { ...result, warnings: [warning] } : result);
+      return 0;
+    }
     if (o.command === 'select') { emit(select(o, io)); return 0; }
     const r = restamp(o, io);
     emit(r.result);
@@ -362,7 +430,7 @@ function main(argv, { gh, stdout, guard, tmpdir, firstEditDelta2, cwd } = {}) {
   }
 }
 
-module.exports = { main, parseArgs, textHash, touchedCites, citedPaths };
+module.exports = { main, parseArgs, textHash, touchedCites, citedPaths, refsCommits, recordPath, readRecords };
 
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2), { cwd: process.cwd(), stdout: process.stdout });

@@ -458,5 +458,53 @@ if (!signingKit) {
   eq('signed check: flagged are Alpha and Renamed', names(onRun.json.flagged), ['Alpha', 'Renamed']);
 }
 
+// --- #459: a successful check leaves a record the facet guard reads --------------------
+{
+  const R = mkrepo();
+  const file = path.join(R.dir, '.trailhead', 'facet-check.json');
+  const records = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const t = makeTracker(bodyOf(facet('Alpha', R.c0, ['src/a.js']), facet('Beta', R.c0, ['src/b.js'])));
+  const r = run(base(R), t);
+  eq('record: commits and pending facet names of the run', [records()['395'].commits, records()['395'].pending], [r.json.commits, ['Alpha']]);
+  ok('record: the time is an ISO timestamp', !Number.isNaN(Date.parse(records()['395'].checkedAt)));
+  ok('record: a successful write adds no warnings', !('warnings' in r.json));
+  eq('record: the runtime dir stays out of git', git(R.dir, ['status', '--porcelain']), '');
+  t.set(bodyOf(facet('Alpha', R.c4, ['src/a.js'])));
+  run(base(R), t);
+  eq('record: written also when nothing is pending', records()['395'].pending, []);
+
+  const old = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [
+    String(1000 + i), { commits: [], pending: [], checkedAt: new Date(Date.UTC(2020, 0, 1 + i)).toISOString() },
+  ]));
+  fs.writeFileSync(file, JSON.stringify(old));
+  run(base(R), t);
+  eq('record: only the latest 20 tickets are kept', Object.keys(records()).length, 20);
+  ok('record: the oldest ticket is the one dropped', records()['395'] && !records()['1000'] && records()['1001']);
+  fs.writeFileSync(file, '{not json');
+  eq('record: a corrupt file is replaced', [run(base(R), t).code, Object.keys(records())], [0, ['395']]);
+
+  fs.rmSync(file);
+  run(['check', '--repo', R.dir, '--ticket', '77', '--issue', '5', '--floor', R.c4], t);
+  ok('record: a failed check records nothing', !fs.existsSync(file));
+  run(['select', '--repo', R.dir, '--issue', '5', '--gh-repo', 'o/r', '--file', 'src/a.js'], t);
+  run(['restamp', '--repo', R.dir, '--ticket', '395', '--issue', '5', '--gh-repo', 'o/r', '--facet', 'Alpha', '--stamp', R.c4.slice(0, 12), '--reason', 'src/a.js: same'], t);
+  ok('record: restamp and select record nothing', !fs.existsSync(file));
+
+  const wt = path.join(scratch, 'linked-wt');
+  git(R.dir, ['worktree', 'add', '-q', '--detach', wt, R.c4]);
+  eq('record: check from a linked worktree succeeds', run(base({ ...R, dir: wt }), t).code, 0);
+  ok('record: a linked worktree records in the main checkout', records()['395'] && !fs.existsSync(path.join(wt, '.trailhead')));
+
+  fs.rmSync(path.join(R.dir, '.trailhead'), { recursive: true });
+  const clean = run(base(R), t).json;
+  fs.rmSync(path.join(R.dir, '.trailhead'), { recursive: true });
+  fs.writeFileSync(path.join(R.dir, '.trailhead'), 'not a directory');
+  const failed = run(base(R), t);
+  const { warnings, ...rest } = failed.json;
+  eq('record: a failed write keeps the exit code', failed.code, 0);
+  eq('record: a failed write keeps the result', rest, clean);
+  ok('record: a failed write adds a warnings entry', warnings.length === 1 && /facet-check\.json/.test(warnings[0]));
+}
+
 for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
 console.log(`✓ facet-touch: ${passed} assertions passed`);
