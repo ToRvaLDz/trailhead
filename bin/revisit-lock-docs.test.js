@@ -106,6 +106,18 @@ ok('substrate: needs-you also marks a duplicate revisit and keeps the claim', /d
 const park = line(commands, 'An autonomous run parks a ticket for the human', 'commands');
 ok('commands: park documents --keep-claim, closed ticket writes nothing', park.includes('--keep-claim') && /closed ticket writes nothing/.test(park) && park.includes('{"status":"closed","issue"}'));
 
+// --- what counts as a successor (#458) ------------------------------------------
+const dupes = between(shared, '## Duplicates: flag both tickets', '## Settling a duplicate', 'shared duplicates');
+ok('successor: a close with no recorded reason counts', /closed with no recorded reason counts as completed/.test(dupes));
+ok('successor by hand: only valid successors count, by the shared definition', /only valid successors \(\*\*Duplicates\*\*\) count/.test(byHand));
+ok('successor by hand: reads state, close reason and labels of each match', /state, close reason and labels/.test(byHand));
+const dedupe = line(audit, '2. **Search `Revisits:` first**', 'audit 4b');
+ok('audit 4b: only a valid successor is already tracked', /a valid successor among the matches is reported as already tracked/.test(dedupe));
+ok('audit 4b: says what is valid and points at the definition', /open, or closed as completed, and carries neither `trailhead:superseded` nor `trailhead:out-of-scope`/.test(dedupe) && points(dedupe, 'Duplicates'));
+ok('audit 4b: a dropped ticket is ignored, nothing queued', /dropped ticket and is ignored/.test(dedupe) && /goes on to the buckets/.test(dedupe) && /not queued for `remove`/.test(dedupe));
+ok('audit 4b: names the valid ticket when a dropped one also matches', /name the valid one/.test(dedupe));
+ok('audit Revisit: same rule as step 4b', /only a valid successor counts, as in step 4b/.test(line(audit, '- **Revisit** →', 'audit')));
+
 // --- the exception to the closed-target rule ------------------------------------
 const POINTER = '`Duplicate revisit tracked in: <open ticket url>`';
 const exception = line(scope, 'One exception, decided by the maintainer', 'scope');
