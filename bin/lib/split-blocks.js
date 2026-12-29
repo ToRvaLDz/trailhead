@@ -137,7 +137,7 @@ function checkFollows(rel, lines, last, { to, then }) {
   const ok = then === null ? after === undefined : after !== undefined && after.trimStart().startsWith(then);
   if (ok) return;
   const found = after === undefined ? 'end of file' : after.trim().slice(0, 80);
-  throw new Error(`split-blocks: ${rel}: after the piece "${to}" expected ${then === null ? 'end of file' : then}, found: ${found}`);
+  throw new Error(`split-blocks: ${rel}: after the piece "${to}" expected ${then === null ? 'end of file' : then}, found: ${found} (if the new text is meant, update this entry in SPLITS)`);
 }
 
 function joinBlock(rel, lines, start, entry) {
