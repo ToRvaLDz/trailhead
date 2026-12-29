@@ -39,7 +39,7 @@ const SPLITS = {
     { from: '**Gitignored files in a new workspace.**', to: 'A resumed workspace', then: 'With the default `auto` this choice is m' },
     { from: '- **Dependencies after a lockfile change', to: 'After the engine merges', then: "- **A check's result is its own exit sta" },
     { from: '**Keeping the guard current (migration).', to: 'If the script is missing', then: '**The commit-msg git hook (host-independ' },
-    { from: '**The commit-msg git hook (host-independ', to: 'Report one result-oriented line:', then: '**Outward commands (hookless hosts).** O' },
+    { from: '**The commit-msg git hook (host-independ', to: '**If the sync script is missing', then: '**Outward commands (hookless hosts).** O' },
   ],
   '_shared/techniques.md': [
     { from: '**Dispatch each technique to its trailhe', to: '**Search-command hygiene', then: '**Route every step through model-route.j' },
