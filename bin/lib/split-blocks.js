@@ -22,7 +22,7 @@ const SPLITS = {
     { from: 'Load the effective config at the start o', to: 'The **keys, their values', then: null },
   ],
   '_shared/out-of-scope.md': [
-    { from: '*Out of scope* is for work ruled beyond ', to: 'It then **graduates', then: '**Re-route the gate, not just its depend' },
+    { from: '*Out of scope* is for work ruled beyond ', to: '**If it belongs to a future map**', then: '**Re-route the gate, not just its depend' },
   ],
   '_shared/session-handoff.md': [
     { from: 'Name the next frontier ticket so the use', to: '**Describe `work` and `quick` correctly', then: '**If the frontier is empty**, that usual' },
@@ -75,10 +75,10 @@ const SPLITS = {
       opening: 'Gates, in order: coverage of every area, first-use repo setup, per-map label, active map, conventions, dashboard.' },
     { from: '4. **Create the tickets you can specify ', to: '**Ticket or fog.**', then: '5. **Fire the research subagents.** For ',
       opening: 'Parts, as written: creation order, blocker wiring, cross-references, blocked label at creation, frontier sorting, ticket or fog.' },
-    { from: "The tracker is the existing repo's (`gh`", to: 'Propose the values', then: null },
+    { from: "The tracker is the existing repo's (`gh`", to: '**Detect a monorepo**', then: null },
   ],
   'trailhead-work/SKILL.md': [
-    { from: '2. Choose the ticket.', to: 'If the ticket proves too big', then: '- **First, resolve the effective isolati',
+    { from: '2. Choose the ticket.', to: 'A claimed ticket that carries', then: '- **First, resolve the effective isolati',
       opening: 'Parts, as written: pick, claim, split proposal if too big, isolation mode, free-scope check, session-ticket marker, commit-msg hook, UAT label backfill, needs-you sweep, isolated workspace, work state.' },
     { from: '- **First, resolve the effective isolati', to: 'If the header carries', then: '- **When the resolved mode is the curren',
       opening: 'Parts, as written: assigned-ticket pre-check, remembered answer, the ask, resolution by repo shape, an explicit header.' },
