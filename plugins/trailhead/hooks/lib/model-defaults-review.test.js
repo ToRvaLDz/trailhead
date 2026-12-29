@@ -77,13 +77,13 @@ ok('pins already equal to the new defaults -> stalePins empty',
 }
 
 {
-  const stale = stalePins({ models: { codex: { plan: 'gpt-5.6-sol' } } }, data);
+  const stale = stalePins({ models: { codex: { plan: 'gpt-6.2-sol' } } }, data);
   ok('codex pins already on current ids are not stale', stale.length === 0);
 }
 
 {
-  // Fixture sintetico: un tier codex il cui default e' cambiato, per esercitare
-  // il ramo {model, effort} che il dataset reale (codex invariato) non copre.
+  // Synthetic fixture: the {model, effort} branch on a changed Codex tier,
+  // independent of the ids in the shipped dataset.
   const synthetic = {
     schema: 1,
     history: [
@@ -261,13 +261,17 @@ ok('isNextBump rejects skipped bumps of 0.11.1',
     refDoc.includes(cur.claude.standard));
   ok('drift guard: current claude fast id appears in the Tier-class -> id section',
     refDoc.includes(cur.claude.fast));
+  const codexLine = refDoc.split('\n').find((l) => l.startsWith('- **Codex** (`models.codex.*`')) || '';
+  for (const [tier, id, effort] of [['strong', 'gpt-6.2-sol', 'high'], ['standard', 'gpt-6.1-terra', 'medium'], ['fast', 'gpt-6-luna', 'low']]) {
+    ok(`drift guard: the Codex ${tier} line carries ${id} @ ${effort}`, codexLine.includes(`${tier} = \`${id}\` @ \`${effort}\``));
+  }
 }
 
 // --- default fast Haiku 5.5 dalla 0.12.0 -----------------------------------
 ok('current claude fast default is claude-haiku-5-5', cur.claude.fast === 'claude-haiku-5-5');
-ok('current opus/sonnet defaults are 5.6, codex tiers unchanged',
+ok('current opus/sonnet defaults are 5.6, codex tiers are the current generation',
   cur.claude.strong === 'claude-opus-5-6' && cur.claude.standard === 'claude-sonnet-5-6' &&
-  cur.codex.strong === 'gpt-5.6-sol' && cur.codex.standard === 'gpt-5.6-terra' && cur.codex.fast === 'gpt-5.6-luna');
+  cur.codex.strong === 'gpt-6.2-sol' && cur.codex.standard === 'gpt-6.1-terra' && cur.codex.fast === 'gpt-6-luna');
 
 for (const old of ['claude-haiku-4-5-20251001', 'claude-haiku-4-5']) {
   const stale = stalePins({ models: { 'codebase-map': old } }, data);
@@ -301,11 +305,12 @@ ok('claude-haiku-5-5 itself is not stale',
 {
   const config = { models: { plan: 'claude-opus-5-5', execute: 'claude-sonnet-5-5', 'codebase-map': 'claude-haiku-5-5' } };
   const offer = reviewOffer({ config, data, ack: '0.12.0' });
-  ok('reviewOffer: ack 0.12.0 with Opus/Sonnet 5.5 pins -> offer naming 0.25.0 and both lines',
-    offer !== null && offer.stale.length === 2 && offer.notice.includes('0.25.0') &&
+  ok('reviewOffer: ack 0.12.0 with Opus/Sonnet 5.5 pins -> offer naming 0.28.0 and both lines',
+    offer !== null && offer.stale.length === 2 && offer.notice.includes('0.28.0') &&
     offer.notice.includes('models.plan: claude-opus-5-5 -> claude-opus-5-6') &&
     offer.notice.includes('models.execute: claude-sonnet-5-5 -> claude-sonnet-5-6'));
-  ok('reviewOffer: ack 0.25.0 with 5.5 pins kept -> null', reviewOffer({ config, data, ack: '0.25.0' }) === null);
+  ok('reviewOffer: ack 0.28.0 with 5.5 pins kept -> null', reviewOffer({ config, data, ack: '0.28.0' }) === null);
+  ok('reviewOffer: ack 0.25.0 with 5.5 pins kept -> offered again', reviewOffer({ config, data, ack: '0.25.0' }) !== null);
 }
 
 // --- pin Claude a oggetto { model, effort } ------------------------------------
@@ -327,7 +332,7 @@ ok('claude-haiku-5-5 itself is not stale',
     stale.some((s) => s.key === 'models.grill' && s.from === 'claude-opus-5' && s.to === 'claude-opus-5-6'));
   const next = applyUpdate({ models: { grill: 'claude-opus-5' } }, stalePins({ models: { grill: 'claude-opus-5' } }, data));
   ok('applyUpdate rewrites models.grill', next.models.grill === 'claude-opus-5-6');
-  const codexStale = stalePins({ models: { codex: { grill: { model: 'gpt-5.6-terra', effort: 'high' } } } }, data);
+  const codexStale = stalePins({ models: { codex: { grill: { model: 'gpt-6.1-terra', effort: 'high' } } } }, data);
   ok('models.codex.grill at the current default is not flagged', codexStale.length === 0);
 }
 
@@ -335,7 +340,7 @@ ok('claude-haiku-5-5 itself is not stale',
 {
   const sevenOld = { plan: 'claude-opus-5-6', execute: 'claude-sonnet-5-6', research: 'claude-sonnet-5-6', review: 'claude-sonnet-5-6',
     debug: 'claude-sonnet-5-6', verify: 'claude-sonnet-5-6', 'codebase-map': 'claude-haiku-5-5',
-    codex: { plan: { model: 'gpt-5.6-sol', effort: 'high' }, execute: 'gpt-5.6-terra' } };
+    codex: { plan: { model: 'gpt-6.2-sol', effort: 'high' }, execute: 'gpt-6.1-terra' } };
   const cfg = { models: sevenOld };
   ok('seven old keys and no grill: no stale pin names grill', stalePins(cfg, data).every((s) => !/grill/.test(s.key)));
   ok('seven old keys at current defaults: the review offers nothing', reviewOffer({ config: cfg, data, ack: null }) === null);
@@ -613,6 +618,60 @@ ok('stalePins: a non-object models.codex yields no codex pins (not an exception)
   ok('Codex path: check() is silenced after the Codex global ack', mod.check(noProjDir) === null);
   ok('Claude behaviour unchanged: globalConfigDir still follows CLAUDE_CONFIG_DIR',
     globalConfigDir() === BASE_CONFIG_DIR);
+}
+
+// --- Codex defaults since 0.28.0 (#463) ---------------------------------------
+// Literal ids on purpose: reading them from the dataset would make these cases circular.
+for (const [key, from, to] of [
+  ['plan', 'gpt-5.6-sol', 'gpt-6.2-sol'],
+  ['execute', 'gpt-5.6-terra', 'gpt-6.1-terra'],
+  ['codebase-map', 'gpt-5.6-luna', 'gpt-6-luna'],
+]) {
+  // xhigh is no tier's default, so a kept effort cannot be mistaken for a reset one.
+  const config = { models: { codex: { [key]: { model: from, effort: 'xhigh' } } } };
+  const line = `models.codex.${key}: ${from} -> ${to}`;
+
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-codex6-proj-'));
+  fs.mkdirSync(path.join(projectDir, '.trailhead'));
+  const projectFile = path.join(projectDir, '.trailhead', 'config.json');
+  fs.writeFileSync(projectFile, JSON.stringify(config));
+  const projectNotice = check(projectDir);
+  ok(`check(): a project pin on ${from} is offered ${to}`, typeof projectNotice === 'string' &&
+    projectNotice.includes(`${line} (new default; from the project config, ${projectFile})`));
+
+  const savedEnv = process.env.CLAUDE_CONFIG_DIR;
+  const globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-codex6-global-'));
+  process.env.CLAUDE_CONFIG_DIR = globalDir;
+  fs.mkdirSync(path.join(globalDir, 'trailhead'), { recursive: true });
+  const globalFile = path.join(globalDir, 'trailhead', 'config.json');
+  fs.writeFileSync(globalFile, JSON.stringify(config));
+  const globalNotice = check(fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-codex6-noproj-')));
+  ok(`check(): a global-only pin on ${from} is offered ${to}`, typeof globalNotice === 'string' &&
+    globalNotice.includes(`${line} (new default; from the global config, ${globalFile})`));
+  process.env.CLAUDE_CONFIG_DIR = savedEnv;
+
+  const next = applyUpdate(config, stalePins(config, data));
+  ok(`applyUpdate moves ${from} to ${to} and keeps the effort`,
+    next.models.codex[key].model === to && next.models.codex[key].effort === 'xhigh');
+}
+
+{
+  const stale = stalePins({ models: { codex: { review: 'gpt-5.6-terra' } } }, data);
+  ok('an old Codex default pinned as a bare string is offered', stale.length === 1 &&
+    stale[0].key === 'models.codex.review' && stale[0].to === 'gpt-6.1-terra');
+  const offer = reviewOffer({ config: { models: { codex: { plan: 'gpt-5.6-sol' } } }, data, ack: '0.25.0' });
+  ok('reviewOffer: ack 0.25.0 with an old Codex pin -> offered', offer !== null && offer.stale[0].to === 'gpt-6.2-sol');
+}
+
+{
+  // The user's own choice: never a default, so never flagged.
+  ok('a gpt-6.1-sol pin is left alone', stalePins({ models: { codex: { plan: { model: 'gpt-6.1-sol', effort: 'high' } } } }, data).length === 0);
+  ok('an unknown Codex id is left alone', stalePins({ models: { codex: { execute: 'gpt-my-own' } } }, data).length === 0);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-codex6-own-'));
+  fs.mkdirSync(path.join(tmp, '.trailhead'));
+  fs.writeFileSync(path.join(tmp, '.trailhead', 'config.json'),
+    JSON.stringify({ models: { codex: { plan: 'gpt-6.1-sol', execute: 'gpt-my-own' } } }));
+  ok('check() offers nothing for the user\'s own pins', check(tmp) === null);
 }
 
 console.log(`model-defaults-review.test.js: ${passed} assertions passed`);
