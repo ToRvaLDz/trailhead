@@ -10,6 +10,14 @@ const path = require('path');
 // Path under skills/ -> blocks in file order: `from` starts the first line,
 // `to` starts the last piece, `opening` is the sentence the split added.
 const SPLITS = {
+  '_shared/teamwork.md': [
+    { from: '- **`auto`** (default): resolve the mode', to: '`auto` is a **runtime',
+      opening: 'Gates, in order: assigned-ticket pre-check, self-referential skip, remembered answer, the ask, resolution by repo shape.' },
+    { from: '**Gitignored files in a new workspace.**', to: 'A resumed workspace' },
+    { from: '- **Dependencies after a lockfile change', to: 'After the engine merges' },
+    { from: '**Keeping the guard current (migration).', to: 'If the script is missing' },
+    { from: '**The commit-msg git hook (host-independ', to: 'Report one result-oriented line:' },
+  ],
   '_shared/techniques.md': [
     { from: '**Dispatch each technique to its trailhe', to: '**Never `cd` (or' },
     { from: '**Route every step through model-route.j', to: 'Two cases sit outside' },

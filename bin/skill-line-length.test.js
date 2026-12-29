@@ -16,7 +16,6 @@ const PENDING = {
   '_shared/session-handoff.md': 3,
   '_shared/substrate-commands.md': 2,
   '_shared/substrate.md': 1,
-  '_shared/teamwork.md': 5,
 };
 const skills = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
 let passed = 0;
