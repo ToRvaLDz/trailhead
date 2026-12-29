@@ -28,7 +28,6 @@ const PENDING = {
   'trailhead-chart/references/charting.md': 3,
   'trailhead-work/SKILL.md': 4,
   'trailhead-work/references/auto.md': 3,
-  'trailhead-work/references/ticket-engines.md': 8,
 };
 const skills = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
 let passed = 0;

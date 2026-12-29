@@ -9,7 +9,26 @@ const path = require('path');
 
 // Path under skills/ -> blocks in file order: `from` starts the first line,
 // `to` starts the last piece, `opening` is the sentence the split added.
-const SPLITS = {};
+const SPLITS = {
+  'trailhead-work/references/ticket-engines.md': [
+    { from: '1. **Diverge (the revisit check always; ', to: 'If a missing **fact**',
+      opening: 'Gates, in order: revisit check, dedupe, the ask on a match, decision lock, option check.' },
+    { from: '3. **Carry it into build.**', to: '**Never `gh issue close` a decision',
+      opening: 'Gates, in order: a home for every piece of work, ticket grain, the split in the final confirmation, dispositions under `Revisits:`, the `Builds:` line, the close.' },
+    { from: '4. **Complete a revisit.**', to: 'The record waits on',
+      opening: 'Parts, as written: the map line swap, the `Revisited by:` comment, the order of the writes, the recorder gate (it comes before both).' },
+    { from: '2. **Plan**:', to: '**The single exception:**',
+      opening: 'Parts, as written: skill search and route, planner inputs, facet recheck, `PLAN` content, TDD gate, report check, plan review, undeclared-coupling check, sufficiency, coverage check, `Constrained by:`, `Codebase:`, pick stress-test, `lean` exception.' },
+    { from: '- **Report (orchestrator).** Run the rep', to: 'Check `commits:` against',
+      opening: 'Parts, as written: verdict, choices and deviations record, dropped approaches, fidelity and surfaced scope, `commits:` check.' },
+    { from: '4. **Verify**: a `VERIFY` comment:', to: 'At a HITL checkpoint here',
+      opening: 'Gates, in order: stale-base preflight and install, full test run and test record, Code review, Goal-backward verification, Acceptance testing, honest outcome.' },
+    { from: '- **Report (orchestrator).** Run the rep', to: 'Check `commits:` against',
+      opening: 'Parts, as written: verdict, choices and deviations record, dropped approaches, fidelity and surfaced scope, `commits:` check.' },
+    { from: '4. **Verify**: a `VERIFY` comment:', to: 'At a HITL checkpoint here',
+      opening: 'Gates, in order: stale-base preflight and install, full test run and test record, the repro, Code review, Goal-backward verification, Acceptance testing.' },
+  ],
+};
 
 // Path under skills/ -> table rows whose tail became a paragraph below the table:
 // `from` starts the row, `to` starts the paragraph, `pointer` is what the row got instead.
