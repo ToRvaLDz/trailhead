@@ -71,9 +71,9 @@ const SPLITS = {
     { from: 'Run a standalone **Grilling** (plus **Do', to: "**When the session's decision", then: '## First-time config offer (end of chart' },
   ],
   'trailhead-chart/references/charting.md': [
-    { from: '3. **Create the map** (`trailhead:map`),', to: 'Finally, **ensure', then: '4. **Create the tickets you can specify ',
+    { from: '3. **Create the map** (`trailhead:map`),', to: 'Finally, **ensure', then: '4. Parts, as written: creation order',
       opening: 'Gates, in order: coverage of every area, first-use repo setup, per-map label, active map, conventions, dashboard.' },
-    { from: '4. **Create the tickets you can specify ', to: '**Ticket or fog.**', then: '5. **Fire the research subagents.** For ',
+    { from: '4. Parts, as written: creation order', to: '**Ticket or fog.**', then: '5. **Fire the research subagents.** For ',
       opening: 'Parts, as written: creation order, blocker wiring, cross-references, blocked label at creation, frontier sorting, ticket or fog.' },
     { from: "The tracker is the existing repo's (`gh`", to: '**Detect a monorepo**', then: null },
   ],
