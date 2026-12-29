@@ -691,6 +691,64 @@ for (const [key, from, to] of [
     !rerun.test(reviewNotice(claudePin, '0.28.0', 'codex')));
 }
 
+// --- Choice 3 on Claude Code settles the Codex pins the menu does not ask (#464)
+{
+  const codexPin = [{ key: 'models.codex.plan', from: 'gpt-5.6-sol', to: 'gpt-6.2-sol' }];
+  const claudePin = [{ key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-6' }];
+  const choice3 = (notice) => notice.split('\n').find((l) => l.startsWith('3) ')) || '';
+
+  // Full literal notices: these two cases must stay byte-identical.
+  const unchanged = (line, choice1Extra, command) => [
+    "trailhead's default models changed in 0.28.0. The following pinned model(s) are older than the new default:",
+    line,
+    '',
+    'Offer the user, once, without blocking their current request, three choices:',
+    `1) update those keys to the new defaults (edit each key in the config file it comes from, with exactly the values above; keep any effort unchanged${choice1Extra}),`,
+    '2) keep them as they are (nothing to do; trailhead will not ask again for these defaults once acknowledged),',
+    `3) open ${command} to pick per key.`,
+    'This offer reappears every time it is checked until acknowledged: run the ack instruction below only after the user has picked one of the three choices above.',
+  ].join('\n');
+  const claudeLine = '- models.plan: claude-opus-4-8 -> claude-opus-5-6 (new default)';
+  ok('Claude-only pins: the Claude Code notice is unchanged',
+    reviewNotice(claudePin, '0.28.0', 'claude') === unchanged(claudeLine, '', '/trailhead:config'));
+  ok('Claude-only pins: the Codex notice is unchanged',
+    reviewNotice(claudePin, '0.28.0', 'codex') === unchanged(claudeLine, '', '$trailhead config'));
+  ok('Codex pin: the Codex notice is unchanged',
+    reviewNotice(codexPin, '0.28.0', 'codex') === unchanged(
+      '- models.codex.plan: gpt-5.6-sol -> gpt-6.2-sol (new default)',
+      '; then re-run the trailhead installer for Codex, so the new models reach its installed agents',
+      '$trailhead config'));
+
+  const line = choice3(reviewNotice(codexPin, '0.28.0', 'claude'));
+  ok('Claude Code, Codex pin: choice 3 asks each Codex key before the ack',
+    line.startsWith('3) open /trailhead:config to pick per key.') && /before the ack, ask the user about each/.test(line));
+  ok('Claude Code, Codex pin: choice 3 names the key', line.includes('models.codex.plan'));
+  ok('Claude Code, Codex pin: choice 3 offers the new default, another id or keeping it',
+    /new default, another model id, or keep it as it is/.test(line));
+  ok('Claude Code, Codex pin: choice 3 says where to write and keeps the effort',
+    /config file its line names, effort unchanged/.test(line));
+  ok('Claude Code, Codex pin: choice 3 mentions the installer if one changed',
+    /if any changed.*re-run the trailhead installer for Codex/.test(line));
+  ok('Claude Code, Codex pin: the notice has no em-dash',
+    !reviewNotice(codexPin, '0.28.0', 'claude').includes('—'));
+
+  const mixed = choice3(reviewNotice(
+    [...claudePin, ...codexPin, { key: 'models.codex.execute', from: 'gpt-5.6-terra', to: 'gpt-6.1-terra' }],
+    '0.28.0', 'claude'));
+  ok('Claude Code, mixed pins: choice 3 names only the Codex keys',
+    mixed.includes('(models.codex.plan, models.codex.execute)') && !mixed.includes('models.plan'));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-choice3-'));
+  fs.mkdirSync(path.join(tmp, '.trailhead'));
+  fs.writeFileSync(path.join(tmp, '.trailhead', 'config.json'),
+    JSON.stringify({ models: { plan: 'claude-opus-5-6', codex: { 'codebase-map': 'gpt-5.6-luna' } } }));
+  const notice = check(tmp);
+  const clause = choice3(notice);
+  ok('check() with no host passed: choice 3 carries the Codex ask, before the ack instruction',
+    clause.includes('(models.codex.codebase-map)') &&
+    notice.indexOf(clause) < notice.indexOf('Once the user has answered, run:'));
+}
+
 console.log(`model-defaults-review.test.js: ${passed} assertions passed`);
 
 if (PRIOR_CLAUDE_CONFIG_DIR === undefined) {

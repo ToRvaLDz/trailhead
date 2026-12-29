@@ -244,11 +244,19 @@ function sourceSuffix(source) {
   return ` (new default; from ${layerName}, ${source.file})`;
 }
 
+// On Claude Code the setup behind choice 3 never asks models.codex.*, and the
+// ack silences both hosts: the stale Codex keys are settled here or never.
+function codexKeysClause(codexKeys, host) {
+  if (normalizeHost(host) === 'codex' || !codexKeys.length) return '';
+  return ` That menu does not ask the Codex keys (${codexKeys.join(', ')}): before the ack, ask the user about each one (the new default, another model id, or keep it as it is), write the answer to the config file its line names, effort unchanged, and if any changed tell the user to re-run the trailhead installer for Codex.`;
+}
+
 function reviewNotice(stale, since, host) {
   const lines = stale.map((s) => `- ${s.key}: ${s.from} -> ${s.to}${sourceSuffix(s.source)}`);
   // The installed Codex agents carry the models, so an edited config alone changes nothing.
   // Said on both hosts: they share the project ack, so the other one never repeats the offer.
-  const reinstall = stale.some((s) => s.key.startsWith('models.codex.'))
+  const codexKeys = stale.map((s) => s.key).filter((k) => k.startsWith('models.codex.'));
+  const reinstall = codexKeys.length
     ? '; then re-run the trailhead installer for Codex, so the new models reach its installed agents'
     : '';
   return [
@@ -258,7 +266,7 @@ function reviewNotice(stale, since, host) {
     'Offer the user, once, without blocking their current request, three choices:',
     `1) update those keys to the new defaults (edit each key in the config file it comes from, with exactly the values above; keep any effort unchanged${reinstall}),`,
     '2) keep them as they are (nothing to do; trailhead will not ask again for these defaults once acknowledged),',
-    `3) open ${commandForm(host, 'config')} to pick per key.`,
+    `3) open ${commandForm(host, 'config')} to pick per key.${codexKeysClause(codexKeys, host)}`,
     'This offer reappears every time it is checked until acknowledged: run the ack instruction below only after the user has picked one of the three choices above.',
   ].join('\n');
 }
