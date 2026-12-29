@@ -10,6 +10,22 @@ const path = require('path');
 // Path under skills/ -> blocks in file order: `from` starts the first line,
 // `to` starts the last piece, `opening` is the sentence the split added.
 const SPLITS = {
+  'trailhead-work/SKILL.md': [
+    { from: '2. Choose the ticket.', to: 'If the ticket proves too big',
+      opening: 'Parts, as written: pick, claim, isolation mode, scope check, session-ticket marker, commit-msg hook, UAT label backfill, needs-you sweep, isolated workspace, work state.' },
+    { from: '- **First, resolve the effective isolati', to: 'If the header carries',
+      opening: 'Parts, as written: assigned-ticket pre-check, remembered answer, the ask, resolution by repo shape, an explicit header.' },
+    { from: '- **When the resolved mode is `worktree`', to: 'Set the workspace up silently',
+      opening: 'Parts, as written: submodule escalation, `worktree` or `clone` setup, the gate a `clone` passes before cloning, the gitignored files copy.' },
+    { from: '3. **Brief the ticket and confirm scope,', to: '**Under an autonomous run',
+      opening: 'Parts, as written: the brief and its menu, a change held against the ticket, a deferred choice, the claim release on a decline, the autonomous run.' },
+  ],
+  'trailhead-work/references/auto.md': [
+    { from: '2. **Resume an interrupted ticket first.', to: 'This is how an interrupted run',
+      opening: 'Parts, as written: which tickets resume, the crash case, the missing checkpoint, where it resumes, an interrupted merge (runs before any resume), a slot ticket at `resolve`.' },
+    { from: '**Under a `git: pr` convention the rail ', to: '**Isolation under a run:**' },
+    { from: '**The Acceptance testing drive-mode ask ', to: 'Full protocol in' },
+  ],
   'trailhead-work/references/ticket-engines.md': [
     { from: '1. **Diverge (the revisit check always; ', to: 'If a missing **fact**',
       opening: 'Gates, in order: revisit check, dedupe, the ask on a match, decision lock, option check.' },
