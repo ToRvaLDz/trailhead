@@ -10,6 +10,26 @@ const path = require('path');
 // Path under skills/ -> blocks in file order: `from` starts the first line,
 // `to` starts the last piece, `opening` is the sentence the split added.
 const SPLITS = {
+  '_shared/configuration-reference.md': [
+    { from: '**UAT setup.** `uat.setup` is an ordered', to: 'Write it nested' },
+    { from: '**Two independent host facts govern this', to: 'On Codex the per-activity split' },
+    { from: '**Pinned model review.** After an update', to: 'The check runs both' },
+  ],
+  '_shared/configuration.md': [
+    { from: 'Load the effective config at the start o', to: 'The **keys, their values' },
+  ],
+  '_shared/out-of-scope.md': [
+    { from: '*Out of scope* is for work ruled beyond ', to: 'It then **graduates' },
+  ],
+  '_shared/session-handoff.md': [
+    { from: 'Name the next frontier ticket so the use', to: '**Describe `work` and `quick` correctly' },
+    { from: '**If the frontier is empty**, that usual', to: '(The example is Italian;' },
+    { from: '**Pending follow-up guard: re-pose it *b', to: 'Re-pose it **exactly once**' },
+  ],
+  '_shared/substrate-commands.md': [
+    { from: '**Eager edge drop at close (superseded /', to: 'A ticket that carried a `Revisits:`' },
+    { from: 'An autonomous run parks a ticket for the', to: 'Any failed or unparseable' },
+  ],
   '_shared/teamwork.md': [
     { from: '- **`auto`** (default): resolve the mode', to: '`auto` is a **runtime',
       opening: 'Gates, in order: assigned-ticket pre-check, self-referential skip, remembered answer, the ask, resolution by repo shape.' },
@@ -92,7 +112,12 @@ const SPLITS = {
 
 // Path under skills/ -> table rows whose tail became a paragraph below the table:
 // `from` starts the row, `to` starts the paragraph, `pointer` is what the row got instead.
-const ROWS = {};
+const ROWS = {
+  '_shared/substrate.md': [
+    { from: '| Blocking |', to: '**The three moves are one fact in three views',
+      pointer: ' The **three moves are one fact in three views** rule is right below this table.' },
+  ],
+};
 
 const bare = (line) => line.replace(/^\s*(?:- )?/, '');
 

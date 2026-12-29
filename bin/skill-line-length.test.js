@@ -7,16 +7,6 @@ const fs = require('fs');
 const path = require('path');
 
 const MAX = 2000;
-// Files still to split (#461), with their exact number of long lines today. Any
-// other count fails, so this map can only shrink.
-const PENDING = {
-  '_shared/configuration-reference.md': 3,
-  '_shared/configuration.md': 1,
-  '_shared/out-of-scope.md': 1,
-  '_shared/session-handoff.md': 3,
-  '_shared/substrate-commands.md': 2,
-  '_shared/substrate.md': 1,
-};
 const skills = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -36,9 +26,7 @@ const files = mdFiles(skills);
 ok(`found the skill files (${files.length})`, files.length >= 40);
 
 const found = files.map((f) => ({ rel: path.relative(skills, f).split(path.sep).join('/'), long: longLines(fs.readFileSync(f, 'utf8')) }));
-const red = found.filter(({ rel, long }) => long.length !== (PENDING[rel] || 0))
-  .map(({ rel, long }) => `${rel}: expected ${PENDING[rel] || 0} long lines, found ${long.length} ${long.join(', ')}`);
-ok(`no new skill line over ${MAX} characters:\n${red.join('\n')}`, red.length === 0);
-ok('every PENDING file exists', Object.keys(PENDING).every((rel) => found.some((f) => f.rel === rel)));
+const red = found.filter(({ long }) => long.length > 0).flatMap(({ rel, long }) => long.map((l) => `${rel}:${l}`));
+ok(`no skill line over ${MAX} characters:\n${red.join('\n')}`, red.length === 0);
 
 console.log(`skill-line-length.test.js: ${passed} checks passed (${files.length} files)`);
