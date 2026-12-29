@@ -17,7 +17,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { readDoc } = require('./lib/split-blocks.js');
 
 let passed = 0;
@@ -985,6 +985,11 @@ ok('codex: skills/trailhead/hooks/lib/model-defaults.json exists (#186)',
 ok('codex: hooks.json does NOT register search-guard under any event', !codexHooksJsonStr.includes('trailhead-search-guard.js'));
 ok('codex: skills/trailhead/hooks/trailhead-search-guard.js does NOT exist',
   !fs.existsSync(path.join(codexDir, 'skills', 'trailhead', 'hooks', 'trailhead-search-guard.js')));
+// Design canvas artifacts do not exist on Codex: neither the file nor the
+// --guards name (#462).
+ok('codex: hooks.json does NOT register canvas-link-guard', !codexHooksJsonStr.includes('canvas-link'));
+ok('codex: skills/trailhead/hooks/trailhead-canvas-link-guard.js does NOT exist',
+  !fs.existsSync(path.join(codexDir, 'skills', 'trailhead', 'hooks', 'trailhead-canvas-link-guard.js')));
 // mockup-link-guard gates the AskUserQuestion tool, which Codex lacks.
 ok('codex: hooks.json does NOT register mockup-link-guard', !codexHooksJsonStr.includes('trailhead-mockup-link-guard.js'));
 // Its Codex twin reads the final reply on Stop.
@@ -1398,8 +1403,19 @@ ok('claude: exactly one PreToolUse/Bash trailhead-bash-guards registration', (()
   const s = JSON.parse(settingsContent);
   return (s.hooks.PreToolUse || []).flatMap((g) => g.hooks || []).filter((h) => h.command.includes('trailhead-bash-guards.js')).length === 1;
 })());
-ok('claude: hooks/trailhead-bash-guards.js and its nine modules exist', ['bash-guards', 'commit-guard', 'secret-guard', 'install-guard', 'search-guard', 'body-guard', 'labels-guard', 'test-guard', 'outward-guard', 'facet-guard']
-  .every((n) => fs.existsSync(path.join(claudeDir, 'hooks', `trailhead-${n}.js`))));
+// #462: the list comes from the runner itself, so a guard added there but not to
+// the installer fails here.
+const { GUARD_ORDER } = require(path.join(repoRoot, 'plugins', 'trailhead', 'hooks', 'trailhead-bash-guards.js'));
+ok('claude: hooks/trailhead-bash-guards.js and every GUARD_ORDER module exist',
+  ['bash-guards', ...GUARD_ORDER.map((n) => `${n}-guard`)]
+    .every((n) => fs.existsSync(path.join(claudeDir, 'hooks', `trailhead-${n}.js`))));
+ok('claude: the installed Bash guards run a benign command silently', (() => {
+  // A mod stamp in the env would skip guards, hiding a missing module.
+  const { TRAILHEAD_MOD_GUARDS, ...env } = process.env;
+  const r = spawnSync(process.execPath, [path.join(claudeDir, 'hooks', 'trailhead-bash-guards.js')],
+    { input: '{"tool_name":"Bash","cwd":"/tmp","tool_input":{"command":"ls"}}', env, encoding: 'utf8' });
+  return r.status === 0 && r.stdout === '' && r.stderr === '';
+})());
 // mockup-link-guard: Claude-only PreToolUse(AskUserQuestion) backstop for the
 // Prototype "link in the same message as the approval ask" rule.
 ok('claude: hooks/trailhead-mockup-link-guard.js exists', fs.existsSync(path.join(claudeDir, 'hooks', 'trailhead-mockup-link-guard.js')));

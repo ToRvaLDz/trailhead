@@ -251,7 +251,7 @@ function claudePaths(configDir) {
 // The Bash guard modules. They are shipped, but only require()d by the
 // merged trailhead-bash-guards.js (one process per Bash call), never registered
 // on their own. Legacy installs registered each one; the installers strip those.
-const BASH_GUARD_MODULES = ['trailhead-commit-guard.js', 'trailhead-secret-guard.js', 'trailhead-install-guard.js', 'trailhead-search-guard.js', 'trailhead-body-guard.js', 'trailhead-labels-guard.js', 'trailhead-test-guard.js', 'trailhead-outward-guard.js', 'trailhead-facet-guard.js'];
+const BASH_GUARD_MODULES = ['trailhead-commit-guard.js', 'trailhead-secret-guard.js', 'trailhead-install-guard.js', 'trailhead-search-guard.js', 'trailhead-body-guard.js', 'trailhead-canvas-link-guard.js', 'trailhead-labels-guard.js', 'trailhead-test-guard.js', 'trailhead-outward-guard.js', 'trailhead-facet-guard.js'];
 // Every hook script copied into the hooks dir (shipped runtime files).
 const HOOK_FILES = [...BASH_GUARD_MODULES, 'trailhead-bash-guards.js', 'trailhead-issue-injection-scanner.js', 'trailhead-secret-read-guard.js', 'trailhead-mockup-link-guard.js', 'trailhead-mockup-link-stop.js', 'trailhead-check-update.js'];
 // The registered entrypoints: the shipped files that must appear in
@@ -279,8 +279,10 @@ const HOOK_LIB_FILES = ['commit-message-check.js', 'shell-scan.js', 'gh-subcomma
 // search-guard is Claude-Code-specific (#169), and so is mockup-link-guard
 // (it gates the AskUserQuestion tool, which Codex lacks): excluded from both
 // the Codex hook copy and the Codex verify spec's expected hookFiles, so a
-// healthy Codex install is never flagged for a script it never ships.
-const CODEX_HOOK_EXCLUDE = ['trailhead-search-guard.js', 'trailhead-mockup-link-guard.js'];
+// healthy Codex install is never flagged for a script it never ships. Same for
+// canvas-link-guard: Design canvas artifacts do not exist on Codex, whose
+// --guards list leaves it out on purpose.
+const CODEX_HOOK_EXCLUDE = ['trailhead-search-guard.js', 'trailhead-canvas-link-guard.js', 'trailhead-mockup-link-guard.js'];
 // mockup-link-stop is its Codex twin (a Stop hook reading the final reply):
 // Claude Code gates the AskUserQuestion call instead, so it is neither copied
 // nor expected on a Claude install.
