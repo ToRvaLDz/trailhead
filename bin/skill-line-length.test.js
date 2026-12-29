@@ -23,9 +23,6 @@ const PENDING = {
   '_shared/techniques/grilling.md': 1,
   '_shared/techniques/prototype.md': 1,
   '_shared/techniques/verify.md': 1,
-  'trailhead-capture/references/capture.md': 2,
-  'trailhead-chart/SKILL.md': 1,
-  'trailhead-chart/references/charting.md': 3,
 };
 const skills = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
 let passed = 0;

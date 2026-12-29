@@ -10,6 +10,20 @@ const path = require('path');
 // Path under skills/ -> blocks in file order: `from` starts the first line,
 // `to` starts the last piece, `opening` is the sentence the split added.
 const SPLITS = {
+  'trailhead-capture/references/capture.md': [
+    { from: '**Confirmation line.** Confirm the captu', to: 'Render the command' },
+    { from: '**Map or whiteboard:** a capture that pr', to: '**When a capture creates' },
+  ],
+  'trailhead-chart/SKILL.md': [
+    { from: 'Run a standalone **Grilling** (plus **Do', to: "**When the session's decision" },
+  ],
+  'trailhead-chart/references/charting.md': [
+    { from: '3. **Create the map** (`trailhead:map`),', to: 'Finally, **ensure',
+      opening: 'Gates, in order: coverage of every area, first-use repo setup, per-map label, active map, conventions, dashboard.' },
+    { from: '4. **Create the tickets you can specify ', to: '**Ticket or fog.**',
+      opening: 'Parts, as written: creation order, blocker wiring, cross-references, blocked label at creation, frontier sorting, ticket or fog.' },
+    { from: "The tracker is the existing repo's (`gh`", to: 'Propose the values' },
+  ],
   'trailhead-work/SKILL.md': [
     { from: '2. Choose the ticket.', to: 'If the ticket proves too big',
       opening: 'Parts, as written: pick, claim, isolation mode, scope check, session-ticket marker, commit-msg hook, UAT label backfill, needs-you sweep, isolated workspace, work state.' },
