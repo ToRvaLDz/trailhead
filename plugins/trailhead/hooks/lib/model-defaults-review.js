@@ -246,12 +246,16 @@ function sourceSuffix(source) {
 
 function reviewNotice(stale, since, host) {
   const lines = stale.map((s) => `- ${s.key}: ${s.from} -> ${s.to}${sourceSuffix(s.source)}`);
+  // On Codex the installed agents carry the models, so an edited config alone changes nothing.
+  const reinstall = normalizeHost(host) === 'codex' && stale.some((s) => s.key.startsWith('models.codex.'))
+    ? ' After the edit, re-run the trailhead installer so the new models reach the installed agents.'
+    : '';
   return [
     `trailhead's default models changed in ${since}. The following pinned model(s) are older than the new default:`,
     ...lines,
     '',
     'Offer the user, once, without blocking their current request, three choices:',
-    '1) update those keys to the new defaults (edit each key in the config file it comes from, with exactly the values above; keep any effort unchanged),',
+    `1) update those keys to the new defaults (edit each key in the config file it comes from, with exactly the values above; keep any effort unchanged),${reinstall}`,
     '2) keep them as they are (nothing to do; trailhead will not ask again for these defaults once acknowledged),',
     `3) open ${commandForm(host, 'config')} to pick per key.`,
     'This offer reappears every time it is checked until acknowledged: run the ack instruction below only after the user has picked one of the three choices above.',

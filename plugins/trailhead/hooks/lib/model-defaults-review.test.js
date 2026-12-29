@@ -674,6 +674,21 @@ for (const [key, from, to] of [
   ok('check() offers nothing for the user\'s own pins', check(tmp) === null);
 }
 
+// --- Codex offer: re-run the installer after updating Codex pins (#463) ------
+{
+  const codexPin = [{ key: 'models.codex.plan', from: 'gpt-5.6-sol', to: 'gpt-6.2-sol' }];
+  const claudePin = [{ key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-6' }];
+  const rerun = /re-run the trailhead installer/;
+  ok('reviewNotice(codex) with a Codex pin says to re-run the installer',
+    rerun.test(reviewNotice(codexPin, '0.28.0', 'codex')));
+  ok('reviewNotice(codex) with mixed pins says to re-run the installer',
+    rerun.test(reviewNotice([...claudePin, ...codexPin], '0.28.0', 'codex')));
+  ok('reviewNotice(claude) with a Codex pin does not mention the installer',
+    !rerun.test(reviewNotice(codexPin, '0.28.0', 'claude')));
+  ok('reviewNotice(codex) with only a Claude pin does not mention the installer',
+    !rerun.test(reviewNotice(claudePin, '0.28.0', 'codex')));
+}
+
 console.log(`model-defaults-review.test.js: ${passed} assertions passed`);
 
 if (PRIOR_CLAUDE_CONFIG_DIR === undefined) {
