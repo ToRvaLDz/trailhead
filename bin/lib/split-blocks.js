@@ -78,7 +78,7 @@ const SPLITS = {
     { from: "The tracker is the existing repo's (`gh`", to: '**Detect a monorepo**', then: null },
   ],
   'trailhead-work/SKILL.md': [
-    { from: '2. Choose the ticket.', to: 'A claimed ticket that carries', then: '- **First, resolve the effective isolati',
+    { from: '2. Choose the ticket.', to: 'If the ticket proves too big', then: '- **First, resolve the effective isolati',
       opening: 'Parts, as written: pick, claim, split proposal if too big, isolation mode, free-scope check, session-ticket marker, commit-msg hook, UAT label backfill, needs-you sweep, isolated workspace, work state.' },
     { from: '- **First, resolve the effective isolati', to: 'If the header carries', then: '- **When the resolved mode is the curren',
       opening: 'Parts, as written: assigned-ticket pre-check, remembered answer, the ask, resolution by repo shape, the autonomous run, an explicit header.' },
