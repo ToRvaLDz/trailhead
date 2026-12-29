@@ -76,9 +76,11 @@ Rather than pinning ids by hand, trailhead thinks in three tiers and resolves ea
 
 | Tier | Claude (`models.*`) | Codex (`models.codex.*`) |
 |---|---|---|
-| strong | `claude-opus-5-6` | `gpt-5.6-sol`, effort `high` |
-| standard | `claude-sonnet-5-6` | `gpt-5.6-terra`, effort `medium` |
-| fast | `claude-haiku-5-5` | `gpt-5.6-luna`, effort `low` |
+| strong | `claude-opus-5-6` | `gpt-6.2-sol`, effort `high` |
+| standard | `claude-sonnet-5-6` | `gpt-6.1-terra`, effort `medium` |
+| fast | `claude-haiku-5-5` | `gpt-6-luna`, effort `low` |
+
+`gpt-6.2-sol` needs an up-to-date Codex CLI: on a ChatGPT account, 0.164.0 refuses it and 0.180.0 answers (the versions tested). The refusal, "not supported when using Codex with a ChatGPT account", blames the account, so update the CLI first.
 
 Every key takes a bare model id or a `{model, effort}` pair (see [Reasoning effort](#reasoning-effort)). Always store a full versioned id, never a bare `opus` or `sonnet`.
 
@@ -126,7 +128,7 @@ When a release moves a tier's default (for example strong went from Opus 5.5 to 
 - **When it triggers.** A pinned `models.*` or `models.codex.*` id is older than the new default of the tier it belonged to. Unset keys already follow the new default and are never flagged; ids trailhead does not recognise (custom ones) are never flagged either.
 - **Where you see it.** At the start of a session, from the SessionStart hook (see [Hooks](/docs/hooks#session-start-update-check)) and again when a trailhead skill loads its config, once per session either way. On hosts without a hook bus the same check runs inline at session start.
 - **What it lists.** Each stale pin as `key: old -> new`, naming the config file it actually came from. The review looks at your effective config: the global file merged under the project file, the project winning key by key, so a stale pin inherited from the global file is flagged even in a project that pins nothing itself.
-- **Three choices.** Update (write the new ids; an effort is left as it was), keep (change nothing; you are not asked again for these defaults), or open `/trailhead:config` (`$trailhead config` on Codex) to pick per key.
+- **Three choices.** Update (write the new ids; an effort is left as it was; on Codex, re-run the installer afterwards), keep (change nothing; you are not asked again for these defaults), or open `/trailhead:config` (`$trailhead config` on Codex) to pick per key.
 
 The check itself is read-only: showing the notice never records anything, so it keeps coming back until you actually answer one of the three choices. Only then is the answer recorded in `.trailhead/model-defaults-ack`, a gitignored file. If no project is found above the working directory, the review runs on the global config alone and its acknowledgement is stored next to it, in the `trailhead/model-defaults-ack` file under your config directory (`$CLAUDE_CONFIG_DIR`, default `~/.claude`, on Claude Code; the Codex home the skill is installed in on Codex).
 
