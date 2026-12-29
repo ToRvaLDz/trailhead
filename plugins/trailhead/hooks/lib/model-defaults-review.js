@@ -246,9 +246,10 @@ function sourceSuffix(source) {
 
 function reviewNotice(stale, since, host) {
   const lines = stale.map((s) => `- ${s.key}: ${s.from} -> ${s.to}${sourceSuffix(s.source)}`);
-  // On Codex the installed agents carry the models, so an edited config alone changes nothing.
-  const reinstall = normalizeHost(host) === 'codex' && stale.some((s) => s.key.startsWith('models.codex.'))
-    ? '; then re-run the trailhead installer, so the new models reach the installed agents'
+  // The installed Codex agents carry the models, so an edited config alone changes nothing.
+  // Said on both hosts: they share the project ack, so the other one never repeats the offer.
+  const reinstall = stale.some((s) => s.key.startsWith('models.codex.'))
+    ? '; then re-run the trailhead installer for Codex, so the new models reach its installed agents'
     : '';
   return [
     `trailhead's default models changed in ${since}. The following pinned model(s) are older than the new default:`,

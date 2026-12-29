@@ -678,13 +678,15 @@ for (const [key, from, to] of [
 {
   const codexPin = [{ key: 'models.codex.plan', from: 'gpt-5.6-sol', to: 'gpt-6.2-sol' }];
   const claudePin = [{ key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-6' }];
-  const rerun = /re-run the trailhead installer/;
+  const rerun = /re-run the trailhead installer for Codex/;
   ok('reviewNotice(codex) with a Codex pin says to re-run the installer',
     rerun.test(reviewNotice(codexPin, '0.28.0', 'codex')));
   ok('reviewNotice(codex) with mixed pins says to re-run the installer',
     rerun.test(reviewNotice([...claudePin, ...codexPin], '0.28.0', 'codex')));
-  ok('reviewNotice(claude) with a Codex pin does not mention the installer',
-    !rerun.test(reviewNotice(codexPin, '0.28.0', 'claude')));
+  ok('reviewNotice(claude) with a Codex pin says it too: both hosts share the ack',
+    rerun.test(reviewNotice(codexPin, '0.28.0', 'claude')));
+  ok('reviewNotice(claude) with only a Claude pin does not mention the installer',
+    !rerun.test(reviewNotice(claudePin, '0.28.0', 'claude')));
   ok('reviewNotice(codex) with only a Claude pin does not mention the installer',
     !rerun.test(reviewNotice(claudePin, '0.28.0', 'codex')));
 }
