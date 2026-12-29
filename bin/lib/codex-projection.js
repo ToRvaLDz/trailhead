@@ -246,7 +246,7 @@ function codexAgentToml({ name, description, developerInstructions, model, effor
 
 // --- codexAgentTomlPlan ------------------------------------------------------
 // Given the resolved models.codex config (a plain object like
-// { plan: "gpt-5.6-terra", execute: { model: "gpt-5.6-sol", effort: "high" } },
+// { plan: "gpt-6.1-terra", execute: { model: "gpt-6.2-sol", effort: "high" } },
 // or null/undefined/{}) and `agentDefs` (the array from the installer's
 // readAgentDefs(): every committed plugins/trailhead/agents/trailhead-*.md,
 // each { name, description, tools, body }), return the set of
