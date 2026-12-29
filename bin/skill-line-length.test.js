@@ -17,12 +17,6 @@ const PENDING = {
   '_shared/substrate-commands.md': 2,
   '_shared/substrate.md': 1,
   '_shared/teamwork.md': 5,
-  '_shared/techniques.md': 2,
-  '_shared/techniques/acceptance-testing.md': 1,
-  '_shared/techniques/codebase-map.md': 2,
-  '_shared/techniques/grilling.md': 1,
-  '_shared/techniques/prototype.md': 1,
-  '_shared/techniques/verify.md': 1,
 };
 const skills = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
 let passed = 0;

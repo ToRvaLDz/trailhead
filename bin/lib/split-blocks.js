@@ -10,6 +10,28 @@ const path = require('path');
 // Path under skills/ -> blocks in file order: `from` starts the first line,
 // `to` starts the last piece, `opening` is the sentence the split added.
 const SPLITS = {
+  '_shared/techniques.md': [
+    { from: '**Dispatch each technique to its trailhe', to: '**Never `cd` (or' },
+    { from: '**Route every step through model-route.j', to: 'Two cases sit outside' },
+  ],
+  '_shared/techniques/acceptance-testing.md': [
+    { from: '- **Pending UAT must stay tracked: a clo', to: '**Never close a user-facing' },
+  ],
+  '_shared/techniques/codebase-map.md': [
+    { from: 'Give each agent read-only tools only (Re', to: 'Post the write-up' },
+    { from: '**Keeping it fresh (incremental, not a r', to: 'A **full re-run**' },
+  ],
+  '_shared/techniques/grilling.md': [
+    { from: '- **Holistic review before the final con', to: '**Format:**',
+      opening: 'Gates, in order: report, fix for every non-working combination, the ask when something was found, re-confirmation, final play-back.' },
+  ],
+  '_shared/techniques/prototype.md': [
+    { from: '**"Surface the mockup" means: put its li', to: 'A hook enforces this:' },
+  ],
+  '_shared/techniques/verify.md': [
+    { from: '1. **Restate the goal.**', to: '**When the orchestrator passes',
+      opening: "Parts, as written: ticket and `PLAN` criteria, required human steps, mockup fidelity, `PLAN` constraints, executor's choices." },
+  ],
   'trailhead-capture/references/capture.md': [
     { from: '**Confirmation line.** Confirm the captu', to: 'Render the command' },
     { from: '**Map or whiteboard:** a capture that pr', to: '**When a capture creates' },
