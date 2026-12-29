@@ -18,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { readDoc } = require('./lib/split-blocks.js');
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -248,16 +249,16 @@ for (const cl of ['trailhead', 'trailhead-chart', 'trailhead-work', 'trailhead-v
 const sourceSkillsDir = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
 const loadFirstSignature = '`../_shared/principles.md`: refer by name';
 const loadFirstSourcePath = path.join(sourceSkillsDir, '_shared', 'load-first.md');
-ok('source: _shared/load-first.md carries the core-list signature line', fs.readFileSync(loadFirstSourcePath, 'utf8').includes(loadFirstSignature));
+ok('source: _shared/load-first.md carries the core-list signature line', readDoc(loadFirstSourcePath).includes(loadFirstSignature));
 for (const cl of ['trailhead', 'trailhead-chart', 'trailhead-work', 'trailhead-view', 'trailhead-capture', 'trailhead-manage']) {
-  ok(`source: ${cl}/SKILL.md does NOT duplicate the core-list signature line`, !fs.readFileSync(path.join(sourceSkillsDir, cl, 'SKILL.md'), 'utf8').includes(loadFirstSignature));
+  ok(`source: ${cl}/SKILL.md does NOT duplicate the core-list signature line`, !readDoc(path.join(sourceSkillsDir, cl, 'SKILL.md')).includes(loadFirstSignature));
 }
 
 // --- #237: the shared core is loaded by ABSOLUTE path with the Read tool -----
 const clusters237 = ['trailhead', 'trailhead-chart', 'trailhead-work', 'trailhead-view', 'trailhead-capture', 'trailhead-manage'];
-const loadFirst237 = fs.readFileSync(loadFirstSourcePath, 'utf8');
+const loadFirst237 = readDoc(loadFirstSourcePath);
 for (const cl of clusters237) {
-  const src = fs.readFileSync(path.join(sourceSkillsDir, cl, 'SKILL.md'), 'utf8');
+  const src = readDoc(path.join(sourceSkillsDir, cl, 'SKILL.md'));
   const start = src.indexOf('## Load first');
   const rest = src.slice(start + 3);
   const nextH = rest.search(/\n## /);
@@ -298,20 +299,20 @@ for (const cl of ['trailhead', 'trailhead-view']) {
 // The single source states the rule's substance: the canonical config key AND
 // the decoupling clause (the heart of the rule), not merely a heading.
 const ticketLangSourcePath = path.join(sourceSkillsDir, '_shared', 'ticket-language.md');
-const ticketLangSource = fs.readFileSync(ticketLangSourcePath, 'utf8');
+const ticketLangSource = readDoc(ticketLangSourcePath);
 const ticketLangKey = '`config.ticket.language`';
 const ticketLangDecoupling = '**independent of the language the agent converses in**';
 ok('source: ticket-language.md states the rule (config.ticket.language + decoupling clause)',
   ticketLangSource.includes(ticketLangKey) && ticketLangSource.includes(ticketLangDecoupling));
 // The load contract lists it in the six-file core (item 2), by path reference.
-const loadFirstSource = fs.readFileSync(loadFirstSourcePath, 'utf8');
+const loadFirstSource = readDoc(loadFirstSourcePath);
 ok('source: load-first.md references ../_shared/ticket-language.md', loadFirstSource.includes('../_shared/ticket-language.md'));
 // The engine references point AT the single source (path reference), not restate it.
-const ticketLangAutoSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'auto.md'), 'utf8');
-const ticketLangCaptureSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-capture', 'references', 'capture.md'), 'utf8');
+const ticketLangAutoSource = readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'auto.md'));
+const ticketLangCaptureSource = readDoc(path.join(sourceSkillsDir, 'trailhead-capture', 'references', 'capture.md'));
 ok('source: auto.md references ticket-language.md', ticketLangAutoSource.includes('ticket-language.md'));
 // #330: capture.md points at the compact capture-core.md, which is drift-stamped against ticket-language.md.
-ok('source: capture.md references capture-core.md for the ticket language', ticketLangCaptureSource.includes('ticket language rule in `capture-core.md`') && /<!-- core: ticket-language\.md \|/.test(fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'capture-core.md'), 'utf8')));
+ok('source: capture.md references capture-core.md for the ticket language', ticketLangCaptureSource.includes('ticket language rule in `capture-core.md`') && /<!-- core: ticket-language\.md \|/.test(readDoc(path.join(sourceSkillsDir, '_shared', 'capture-core.md'))));
 // Source-level anti-drift: the substantive decoupling clause lives in EXACTLY
 // one file across the whole skills tree, _shared/ticket-language.md. A global
 // single-occurrence scan (not an enumerated per-file list) so any future doc
@@ -333,7 +334,7 @@ ok('source: that one file is _shared/ticket-language.md', ticketLangClauseFiles.
 // chart/adopt close, led by /clear, anchored to /trailhead:work (the map-frontier
 // verb) with /trailhead:quick only as the off-map alternative, single-sourced
 // once in Mode 1 step 6 with Mode 1-bis reaching it via "As Mode 1, steps 4-6".
-const chartingSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-chart', 'references', 'charting.md'), 'utf8');
+const chartingSource = readDoc(path.join(sourceSkillsDir, 'trailhead-chart', 'references', 'charting.md'));
 ok('source: charting.md close carries a codified next-step block', /Next-step block \(the close of chart/.test(chartingSource));
 // Structural: the rendered blockquote must LEAD with a standalone /clear bullet
 // (guards the "never demote /clear to a trailing parenthetical" regression #147 exists for).
@@ -346,9 +347,9 @@ ok('source: charting.md next-step block recommends one frontier ticket with its 
 // Prossimo ticket consigliato: criterio unico in substrate.md, richiamato da handoff e work.
 {
   const sharedDir = path.join(sourceSkillsDir, '_shared');
-  const substrate = fs.readFileSync(path.join(sharedDir, 'substrate.md'), 'utf8');
-  const handoff = fs.readFileSync(path.join(sharedDir, 'session-handoff.md'), 'utf8');
-  const workSkill = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'), 'utf8');
+  const substrate = readDoc(path.join(sharedDir, 'substrate.md'));
+  const handoff = readDoc(path.join(sharedDir, 'session-handoff.md'));
+  const workSkill = readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'));
   ok('source: substrate.md defines the reasoned next-ticket ranking', substrate.includes('**Recommend the next ticket, reasoned.**'));
   ok('source: ranking orders continuity, unblock path, prerequisite, declared tie-break',
     /Continuity with what just closed[\s\S]*Unblock path[\s\S]*Logical prerequisite[\s\S]*No signal[\s\S]*lowest-numbered/.test(substrate));
@@ -360,7 +361,7 @@ ok('source: charting.md next-step block recommends one frontier ticket with its 
 }
 ok('source: charting.md next-step block frames quick as the off-map alternative', chartingSource.includes('only as the off-map alternative'));
 ok('source: charting.md single-sources the block via the "As Mode 1, steps 4-6" reference', /As Mode 1, steps 4[–-]6/.test(chartingSource));
-const chartSkillSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-chart', 'SKILL.md'), 'utf8');
+const chartSkillSource = readDoc(path.join(sourceSkillsDir, 'trailhead-chart', 'SKILL.md'));
 ok('source: trailhead-chart SKILL.md config-offer points at the next-step block', chartSkillSource.includes('next-step block') && chartSkillSource.includes('/trailhead:work'));
 
 // --- #149: capture confirmation anchors the next step to /trailhead:work -----
@@ -371,7 +372,7 @@ ok('source: trailhead-chart SKILL.md config-offer points at the next-step block'
 // clause precedes the quick-demotion clause within the Confirmation line. Targets the
 // capture confirmation line specifically, NOT a blanket /trailhead:quick ban
 // (session-handoff.md legitimately offers /trailhead:quick <n> for the next loose ticket).
-const captureSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-capture', 'references', 'capture.md'), 'utf8');
+const captureSource = readDoc(path.join(sourceSkillsDir, 'trailhead-capture', 'references', 'capture.md'));
 ok('source: capture.md confirmation anchors the next step to /trailhead:work', /[Aa]nchor the next step to `\/trailhead:work <n>`, always/.test(captureSource));
 ok('source: capture.md offers /trailhead:quick as the lighter alternative, after the work anchor',
   /[Aa]nchor the next step to `\/trailhead:work <n>`[\s\S]{0,400}`\/trailhead:quick <n>` is the \*\*lighter alternative\*\*/.test(captureSource));
@@ -406,8 +407,8 @@ ok('source: capture.md Map or whiteboard paragraph cross-references the `bug --o
 // opens a NEW whiteboard ticket. capture.md, session-handoff.md, and
 // trailhead-work/SKILL.md must no longer carry the old "that same work done
 // off the map" phrasing, nor describe `quick <n>` itself as off the map.
-const sessionHandoffSource = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'session-handoff.md'), 'utf8');
-const workSkillSourceFor179 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'), 'utf8');
+const sessionHandoffSource = readDoc(path.join(sourceSkillsDir, '_shared', 'session-handoff.md'));
+const workSkillSourceFor179 = readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'));
 const offMapQuickN = /`?quick <n>`?[^.\n]{0,80}off the map/i;
 // The explicit "never describe ... as off the map" clause legitimately puts
 // `quick <n>` near "off the map" in the same sentence, so strip it before
@@ -423,7 +424,7 @@ ok('source: trailhead-work SKILL.md never describes quick <n> as off the map', !
 ok('source: session-handoff.md explicitly says never to describe quick <n> on a map ticket as off the map',
   neverDescribeClause.test(sessionHandoffSource));
 ok('source: capture.md says a map ticket stays on its map', /a map ticket stays on its map/.test(captureSource));
-const ticketEnginesSourceFor179 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8');
+const ticketEnginesSourceFor179 = readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'));
 ok('source: ticket-engines.md never labels quick generically as off-map', !/`quick`[^.\n]{0,40}off-map/.test(ticketEnginesSourceFor179));
 
 // --- quick is the lighter path, never "just without splitting" --------------
@@ -433,7 +434,7 @@ ok('source: ticket-engines.md never labels quick generically as off-map', !/`qui
 // as a side note. The old "only the no-split alternative" / "same work as
 // work, without split" framing made agents tell users quick merely avoids
 // splitting.
-const dispatcherSourceForQuick = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead', 'SKILL.md'), 'utf8');
+const dispatcherSourceForQuick = readDoc(path.join(sourceSkillsDir, 'trailhead', 'SKILL.md'));
 ok('source: capture.md drops the "only the no-split alternative" framing', !/only\*\* the no-split alternative/.test(captureSource));
 ok('source: session-handoff.md drops the "as the no-split alternative" framing', !sessionHandoffSource.includes('as the no-split alternative'));
 ok('source: dispatcher SKILL.md drops the "as the no-split alternative" framing', !dispatcherSourceForQuick.includes('as the no-split alternative'));
@@ -452,12 +453,12 @@ ok('source: session-handoff.md example renders quick as the lighter path', /> - 
 // extracted command against a scratch repo with decoys, an interleaved
 // foreign commit, and a conflicting trunk-sync merge.
 const codeReviewSourcePath181 = path.join(sourceSkillsDir, '_shared', 'techniques', 'code-review.md');
-const codeReviewSource181 = fs.readFileSync(codeReviewSourcePath181, 'utf8');
+const codeReviewSource181 = readDoc(codeReviewSourcePath181);
 const verifySourcePath181 = path.join(sourceSkillsDir, '_shared', 'techniques', 'verify.md');
-const verifySource181 = fs.readFileSync(verifySourcePath181, 'utf8');
+const verifySource181 = readDoc(verifySourcePath181);
 const techniquesSourcePath181 = path.join(sourceSkillsDir, '_shared', 'techniques.md');
-const techniquesSource181 = fs.readFileSync(techniquesSourcePath181, 'utf8');
-const ticketEnginesSource181 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8');
+const techniquesSource181 = readDoc(techniquesSourcePath181);
+const ticketEnginesSource181 = readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'));
 
 ok("code-review.md states the Ticket diff heading sentence",
   codeReviewSource181.includes("**Ticket diff: review the ticket's own commits, never a range.**"));
@@ -607,7 +608,7 @@ ok('#181 --remerge-diff on the merge does NOT show the foreign file the merge pu
 // edge in place (it feeds GitHub's native progress bar; /trailhead:prune is its
 // only shedder). Asserts the canonical rule, every operative close site, and a
 // NEGATIVE invariant on the resolved-close path.
-const substrateCommandsSource = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'substrate-commands.md'), 'utf8');
+const substrateCommandsSource = readDoc(path.join(sourceSkillsDir, '_shared', 'substrate-commands.md'));
 ok('source: substrate-commands.md documents the eager edge drop at close (superseded / out-of-scope only)',
   /[Ee]ager edge drop at close \(superseded \/ out-of-scope only\)/.test(substrateCommandsSource));
 ok('source: substrate-commands.md fixes the label -> DELETE -> close ordering for the eager drop',
@@ -618,17 +619,17 @@ ok('source: substrate-commands.md eager drop excludes resolved closes (progress 
   /Only these two closes shed eagerly[\s\S]{0,300}progress bar/.test(substrateCommandsSource) &&
   /Resolved edges stay[\s\S]{0,160}`\/trailhead:prune`'s job/.test(substrateCommandsSource));
 
-const substrateSource = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'substrate.md'), 'utf8');
+const substrateSource = readDoc(path.join(sourceSkillsDir, '_shared', 'substrate.md'));
 ok('source: substrate.md out-of-scope label notes the edge is dropped at close',
   /`trailhead:out-of-scope`[\s\S]{0,260}native sub-issue edge is dropped at close/.test(substrateSource));
 ok('source: substrate.md superseded label notes the edge is dropped at close',
   /`trailhead:superseded`[\s\S]{0,260}native sub-issue edge is dropped at close/.test(substrateSource));
 
-const teamworkSource = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'teamwork.md'), 'utf8');
+const teamworkSource = readDoc(path.join(sourceSkillsDir, '_shared', 'teamwork.md'));
 ok('source: teamwork.md supersede close drops the native sub-issue edge',
   /Supersede the original[\s\S]{0,400}drop its native sub-issue edge from the map/.test(teamworkSource));
 
-const workSkillSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'), 'utf8');
+const workSkillSource = readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'SKILL.md'));
 ok('source: trailhead-work SKILL.md out-of-scope close drops the native sub-issue edge',
   /out of scope\*\* \(label, then \*\*drop its native sub-issue edge\*\*/.test(workSkillSource));
 
@@ -645,7 +646,7 @@ const workStep1 = unitFrom(workSkillSource, '1. Load the **map**', /\n(?:\d+\. |
 // quick's isolation bullet: up to the end of its line.
 const quickIsolationBullet = unitFrom(workSkillSource, '- **Same isolation setup as `work`.**', /\n/);
 // The rule is stated once, in multi-map.md; the work places point to it.
-const multiMapSource = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'multi-map.md'), 'utf8');
+const multiMapSource = readDoc(path.join(sourceSkillsDir, '_shared', 'multi-map.md'));
 const namedTicketMapSentence = /a named ticket that carries a `trailhead:map-<n>` label makes that map the active map \(write `\.trailhead\/active-map`\); a whiteboard ticket leaves the active map alone/i;
 const namedTicketMapPointer = /named ticket's map becomes the active map[\s\S]*whiteboard ticket leaves it alone[\s\S]*multi-map\.md/i;
 ok('source: multi-map.md Active map paragraph states the named-ticket rule',
@@ -658,7 +659,7 @@ ok('source: trailhead-work SKILL.md quick isolation bullet points to the named-t
 // --- #234: the ticket-start scope confirm is a host menu, not free text ------
 const workStep3 = unitFrom(workSkillSource, '3. **Brief the ticket and confirm scope', /\n(?:\d+\. |\s*\n)/);
 const quickBriefBullet = unitFrom(workSkillSource, '- **Briefs and confirms scope first', /\n/);
-const choicesScopeSource = fs.readFileSync(path.join(sourceSkillsDir, "_shared", "choices.md"), "utf8");
+const choicesScopeSource = readDoc(path.join(sourceSkillsDir, "_shared", "choices.md"));
 ok('source: work step 3 poses the scope confirm as an AskUserQuestion menu, Proceed (Recommended) first, Change something second',
   /`AskUserQuestion`[\s\S]{0,300}\*\*Proceed\*\* \(Recommended\)[\s\S]{0,200}\*\*Change something\*\*/.test(workStep3));
 ok('source: work step 3 offers the delegate option on the scope confirm',
@@ -679,7 +680,7 @@ ok('source: choices.md call-site table has the ticket-start scope confirm row (d
 ok('source: choices.md call-site table has the divergent-change row (delegate no, defer no)',
   /\| Divergent change at the brief \(as-is vs separate ticket\) \| No[^|]*\| No[^|]*\|/.test(choicesScopeSource));
 
-const inboxSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-chart', 'references', 'inbox.md'), 'utf8');
+const inboxSource = readDoc(path.join(sourceSkillsDir, 'trailhead-chart', 'references', 'inbox.md'));
 ok('source: inbox.md out-of-scope close drops the native sub-issue edge',
   /`trailhead:out-of-scope`, \*\*drop its native sub-issue edge\*\*/.test(inboxSource));
 ok('source: inbox.md dropped-fog close drops any native sub-issue edge',
@@ -689,7 +690,7 @@ ok('source: inbox.md dropped-fog close drops any native sub-issue edge',
 // carry an eager edge-drop instruction; resolved edges stay for the progress bar.
 // A Resolve step is a first line plus its gate sub-bullets (#459): read it back as one line.
 const joinResolve = (src) => src.replace(/^5\. \*\*Resolve\*\*.*(?:\n +- .*)*/gm, (step) => step.replace(/\n +- /g, ' '));
-const ticketEnginesSource = joinResolve(fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8'));
+const ticketEnginesSource = joinResolve(readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md')));
 ok('source: ticket-engines.md resolved-close path does NOT drop the native sub-issue edge',
   !/drop (its|any) native sub-issue edge/.test(ticketEnginesSource));
 
@@ -710,7 +711,7 @@ function extractBulletSpan(source, markerLine) {
 }
 const driveModeMarker = '- **Drive mode: ask who drives the UAT.**';
 const acceptanceTestingSourcePath = path.join(sourceSkillsDir, '_shared', 'techniques', 'acceptance-testing.md');
-const acceptanceTestingSource = fs.readFileSync(acceptanceTestingSourcePath, 'utf8');
+const acceptanceTestingSource = readDoc(acceptanceTestingSourcePath);
 const driveModeSpan = extractBulletSpan(acceptanceTestingSource, driveModeMarker);
 ok('source: acceptance-testing.md carries the Drive-mode bullet', driveModeSpan.length > 0);
 for (const phrase of [
@@ -794,14 +795,14 @@ ok('source: both Pending-UAT guard lines reference the drive-mode ask', pendingU
 // AI-driven when any step is agent-performable, never fakes a human-only step,
 // and routes the human-only steps to a follow-up opened before the parent closes (#281).
 const autoSourcePath = path.join(sourceSkillsDir, 'trailhead-work', 'references', 'auto.md');
-const autoSource = fs.readFileSync(autoSourcePath, 'utf8');
+const autoSource = readDoc(autoSourcePath);
 ok('source: auto.md mentions the drive-mode ask', autoSource.includes('drive-mode ask'));
 ok('source: auto.md states the drive-mode-ask outcomes together (grouped, not scattered)',
   /drive-mode ask[\s\S]{0,120}without the confirm gate[\s\S]{0,300}AI-driven[\s\S]{0,200}agent-performable[\s\S]{0,300}never fakes[\s\S]{0,1500}follow-up/.test(autoSource));
 
 // choices.md carries the call-site row for the drive-mode ask.
 const choicesSourcePath = path.join(sourceSkillsDir, '_shared', 'choices.md');
-const choicesSource = fs.readFileSync(choicesSourcePath, 'utf8');
+const choicesSource = readDoc(choicesSourcePath);
 ok('source: choices.md call-site table carries the drive-mode ask row', /\|[^\n]*[Dd]rive-mode ask[^\n]*\|/.test(choicesSource));
 // Formato della scelta: fino a 4 opzioni reali -> menu; oltre -> lista a lettere in prosa.
 ok('source: choices.md routes a choice of up to 4 real options to the AskUserQuestion menu',
@@ -811,7 +812,7 @@ ok('source: choices.md routes a choice of more than 4 real options to a lettered
 
 // --- #178 (3/4): acceptance.browser off keeps AI-driven UAT via commands ----
 const configReferencePath = path.join(sourceSkillsDir, '_shared', 'configuration-reference.md');
-const configReferenceSource = fs.readFileSync(configReferencePath, 'utf8');
+const configReferenceSource = readDoc(configReferencePath);
 ok('source: configuration-reference.md acceptance.browser explanation clarifies off still runs AI-driven checks via commands',
   /\*\*acceptance\.browser\.\*\*[\s\S]{0,1000}`off`[\s\S]{0,300}AI-driven[\s\S]{0,300}commands/.test(configReferenceSource));
 ok('source: configuration-reference.md guided-setup menu no longer labels the off option "Guided UAT only"',
@@ -891,7 +892,7 @@ ok('source: with-no-ticket preflight-then-ask phrase still occurs exactly twice 
 ok('source: both Verify steps let the user skip, recorded as waived',
   verifyStepLines.length === 2 && verifyStepLines.every((l) => /or skip \(waive acceptance\), recorded as waived/.test(l)));
 ok('source: techniques.md index row and auto.md lead-in name skip',
-  /ask who drives \(AI or human, or skip\)/.test(fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'techniques.md'), 'utf8')) &&
+  /ask who drives \(AI or human, or skip\)/.test(readDoc(path.join(sourceSkillsDir, '_shared', 'techniques.md'))) &&
   autoSource.includes('drive-mode ask (AI-driven, human-driven, or skip)'));
 
 function guardLines254Early() { return ticketEnginesSource.split('\n').filter((l) => l.includes('Pending-UAT guard (before the close)')); }
@@ -1567,9 +1568,9 @@ for (const [label, src] of [
 ok('source: teamwork.md references trailhead-label-guard-sync.js', teamworkSource.includes('trailhead-label-guard-sync.js'));
 ok('source: substrate-commands.md references trailhead-label-guard-sync.js', substrateCommandsSource.includes('trailhead-label-guard-sync.js'));
 ok('source: load-first.md runs the label guard check with --notice',
-  fs.readFileSync(path.join(repoRoot, 'plugins', 'trailhead', 'skills', '_shared', 'load-first.md'), 'utf8').includes('trailhead-label-guard-sync.js --repo <project root> --notice'));
+  readDoc(path.join(repoRoot, 'plugins', 'trailhead', 'skills', '_shared', 'load-first.md')).includes('trailhead-label-guard-sync.js --repo <project root> --notice'));
 ok('source: updating.md realigns the repo label guard',
-  fs.readFileSync(path.join(repoRoot, 'plugins', 'trailhead', 'skills', 'trailhead-manage', 'references', 'updating.md'), 'utf8').includes('label guard sync script'));
+  readDoc(path.join(repoRoot, 'plugins', 'trailhead', 'skills', 'trailhead-manage', 'references', 'updating.md')).includes('label guard sync script'));
 
 // --- #189: script mancante / errore node -> fallback che ispeziona la hooks dir
 // invece di dichiarare alla cieca "git non applica le regole" ------------------
@@ -1848,8 +1849,8 @@ ok('(j) codex clean install: no ⚠ unverified', !codexInstallOut.includes('⚠ 
 // counts line under `status:`, the disposition vocabulary, and the Resolve gate
 // that requires every counted finding to carry one before a ticket can close.
 const codeReviewSourcePath183 = path.join(sourceSkillsDir, '_shared', 'techniques', 'code-review.md');
-const codeReviewSource183 = fs.readFileSync(codeReviewSourcePath183, 'utf8');
-const ticketEnginesSource183 = joinResolve(fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md'), 'utf8'));
+const codeReviewSource183 = readDoc(codeReviewSourcePath183);
+const ticketEnginesSource183 = joinResolve(readDoc(path.join(sourceSkillsDir, 'trailhead-work', 'references', 'ticket-engines.md')));
 
 ok('code-review.md states the counts format right under the status tag',
   codeReviewSource183.includes('critical: <n> · warning: <n> · info: <n>'));
@@ -1888,7 +1889,7 @@ for (const [label, src] of [
 }
 
 // --- plan-review: "run until it converges" option at the rounds-exhausted ask ---
-const planReviewSourceConv = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'techniques', 'plan-review.md'), 'utf8');
+const planReviewSourceConv = readDoc(path.join(sourceSkillsDir, '_shared', 'techniques', 'plan-review.md'));
 const planReviewStep4 = planReviewSourceConv.split('\n').find((l) => l.startsWith('4. **Record and decide.**')) || '';
 ok('plan-review.md step 4 still offers another bounded review cycle', planReviewStep4.includes('run another review cycle'));
 ok('plan-review.md step 4 offers running until the plan converges', /\(d\) \*\*run until it converges\*\*/.test(planReviewStep4));
@@ -1898,7 +1899,7 @@ ok('plan-review.md converge option has a no-progress guard that returns to this 
 ok('plan-review.md step 4 has no em-dash', !planReviewStep4.includes('\u2014'));
 
 // --- code-review: "run until it converges" option at the rounds-exhausted ask ---
-const codeReviewSourceConv = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'techniques', 'code-review.md'), 'utf8');
+const codeReviewSourceConv = readDoc(path.join(sourceSkillsDir, '_shared', 'techniques', 'code-review.md'));
 const codeReviewBoundary = codeReviewSourceConv.split('\n').find((l) => l.startsWith('**Converge on the blockers')) || '';
 ok('code-review.md boundary ask still offers another 2 review rounds', codeReviewBoundary.includes('run another 2 review rounds'));
 ok('code-review.md boundary ask offers running until it converges', /\(c\) \*\*run until it converges\*\*/.test(codeReviewBoundary));
@@ -1908,15 +1909,15 @@ ok('code-review.md converge option has a no-progress guard that returns to this 
 ok('code-review.md boundary ask has no em-dash', !codeReviewBoundary.includes('\u2014'));
 
 // --- ticket number always visible next to its name ------------------------------
-const principlesSourceNum = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'principles.md'), 'utf8');
+const principlesSourceNum = readDoc(path.join(sourceSkillsDir, '_shared', 'principles.md'));
 const referByName = principlesSourceNum.split('\n').find((l) => l.startsWith('- **Refer by name.**')) || '';
 ok('principles.md refer-by-name keeps the number visible next to the name', /number[^.]*visible/.test(referByName));
 ok('principles.md refer-by-name shows the name-plus-number form', referByName.includes('(#45)'));
 ok('principles.md no longer hides the id inside the name link', !referByName.includes('ride *inside* the name'));
-const captureSourceNum = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-capture', 'references', 'capture.md'), 'utf8');
+const captureSourceNum = readDoc(path.join(sourceSkillsDir, 'trailhead-capture', 'references', 'capture.md'));
 ok('capture.md confirmation names the ticket together with its number',
   /\*\*Confirmation line\.\*\* Confirm the capture by the ticket's name and its number/.test(captureSourceNum));
-const handoffSourceNum = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'session-handoff.md'), 'utf8');
+const handoffSourceNum = readDoc(path.join(sourceSkillsDir, '_shared', 'session-handoff.md'));
 ok('session-handoff.md resolution confirmation carries name and number',
   /2\. \*\*A one-line confirmation\*\* the ticket is resolved, by name and number/.test(handoffSourceNum));
 for (const [label, src] of [['principles.md', referByName], ['capture.md', captureSourceNum], ['session-handoff.md', handoffSourceNum]]) {
@@ -1924,7 +1925,7 @@ for (const [label, src] of [['principles.md', referByName], ['capture.md', captu
 }
 
 // --- mockup links in prose, approval picker carries only yes/no ------------------
-const prototypeSourceLinks = fs.readFileSync(path.join(sourceSkillsDir, '_shared', 'techniques', 'prototype.md'), 'utf8');
+const prototypeSourceLinks = readDoc(path.join(sourceSkillsDir, '_shared', 'techniques', 'prototype.md'));
 const surfaceRule = prototypeSourceLinks.split('\n').find((l) => l.startsWith('**"Surface the mockup" means')) || '';
 ok('prototype.md no longer repeats mockup links inside the structured question', !surfaceRule.includes('repeat the link(s) inside the question text itself'));
 ok('prototype.md puts mockup links in the plain prose of the message', /plain (chat )?prose/.test(surfaceRule));
@@ -1944,13 +1945,13 @@ ok('source: commands/audit.md delegates to trailhead-manage with audit',
   auditCmdSrc.includes('`trailhead-manage`') && /arguments `audit`/.test(auditCmdSrc));
 ok('source: commands/audit.md points at references/auditing.md', auditCmdSrc.includes('references/auditing.md'));
 
-const manageSkillSrc190 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-manage', 'SKILL.md'), 'utf8');
+const manageSkillSrc190 = readDoc(path.join(sourceSkillsDir, 'trailhead-manage', 'SKILL.md'));
 const manageFront190 = manageSkillSrc190.split('\n---\n')[0];
 ok('source: manage SKILL.md description names audit', /description: [^\n]*\(audit\)/.test(manageFront190));
 ok('source: manage SKILL.md argument-hint lists audit', /argument-hint: "[^"]*\baudit\b[^"]*"/.test(manageFront190));
 ok('source: manage SKILL.md routes audit to references/auditing.md', /\*\*`audit[^`]*`\*\* to \*\*`references\/auditing\.md`\*\*/.test(manageSkillSrc190));
 
-const dispatcherSrc190 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead', 'SKILL.md'), 'utf8');
+const dispatcherSrc190 = readDoc(path.join(sourceSkillsDir, 'trailhead', 'SKILL.md'));
 ok('source: dispatcher argument-hint lists audit', /argument-hint: "[^"]*\|audit\|[^"]*"/.test(dispatcherSrc190));
 ok('source: dispatcher manage-cluster routing list includes audit', /manage cluster is built[^\n]*`prune`, and `audit`/.test(dispatcherSrc190));
 // #208: panel is a verb the Claude Code mod answers; the dispatcher lists it but routes it to no skill.
@@ -1961,7 +1962,7 @@ ok('source: commands/panel.md invokes no skill', !/Skill tool|skill name|\$trail
 ok('source: commands/panel.md tells the model the panel is unavailable in one line', /2\.1\.287\+[^\n]*not available/.test(panelCmdSrc208));
 
 const auditingPath190 = path.join(sourceSkillsDir, 'trailhead-manage', 'references', 'auditing.md');
-const auditingSrc = fs.existsSync(auditingPath190) ? fs.readFileSync(auditingPath190, 'utf8') : '';
+const auditingSrc = fs.existsSync(auditingPath190) ? readDoc(auditingPath190) : '';
 ok('source: references/auditing.md exists', fs.existsSync(auditingPath190));
 ok('source: auditing.md names the last-audit marker', auditingSrc.includes('<!-- trailhead:last-audit'));
 ok('source: auditing.md documents --all', auditingSrc.includes('--all'));
@@ -1989,7 +1990,7 @@ ok('source: auditing.md read-only until an explicit yes', /\*\*read-only until y
 const bodyGen190 = (substrateCommandsSource.match(/\*\*Body generation\.\*\*[\s\S]*?(?=\n\*\*|\n#{2,6} |$)/) || [''])[0];
 ok('source: substrate-commands.md Body generation section preserves the last-audit marker verbatim',
   bodyGen190.length > 0 && bodyGen190.includes('<!-- trailhead:last-audit') && /verbatim/.test(bodyGen190));
-const viewSkill190 = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-view', 'SKILL.md'), 'utf8');
+const viewSkill190 = readDoc(path.join(sourceSkillsDir, 'trailhead-view', 'SKILL.md'));
 ok('source: trailhead-view SKILL.md preserves trailhead:last-audit', viewSkill190.includes('trailhead:last-audit'));
 ok('source: auditing.md covers closed maps with a repo-wide closed window (W1)',
   /every `trailhead:ticket` closed in the window repo-wide/.test(auditingSrc) && /open or closed/.test(auditingSrc));
@@ -2233,7 +2234,7 @@ ok('source: work SKILL.md quick isolation bullet drops trailhead:paused at the c
 
 // --- #263: a paused ticket is off the frontier on every surface ---
 {
-  const viewSkillSource = fs.readFileSync(path.join(sourceSkillsDir, 'trailhead-view', 'SKILL.md'), 'utf8');
+  const viewSkillSource = readDoc(path.join(sourceSkillsDir, 'trailhead-view', 'SKILL.md'));
   const siteDocs = path.join(repoRoot, 'site', 'src', 'content', 'docs', 'docs');
   const siteViewSource = fs.readFileSync(path.join(siteDocs, 'commands', 'view.md'), 'utf8');
   const siteWorkSource = fs.readFileSync(path.join(siteDocs, 'commands', 'work.md'), 'utf8');

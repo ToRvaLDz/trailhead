@@ -6,10 +6,11 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const root = path.resolve(__dirname, '..');
 const plugin = path.join(root, 'plugins', 'trailhead');
-const read = (rel) => fs.readFileSync(path.join(plugin, rel), 'utf8');
+const read = (rel) => readDoc(path.join(plugin, rel));
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 

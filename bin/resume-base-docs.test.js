@@ -8,11 +8,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const root = path.resolve(__dirname, '..');
 const plugin = path.join(root, 'plugins', 'trailhead');
 const { gitEnv } = require(path.join(plugin, 'templates', 'trailhead-git-env.js'));
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => readDoc(path.join(root, rel));
 const readSkill = (rel) => read(path.join('plugins', 'trailhead', 'skills', rel));
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };

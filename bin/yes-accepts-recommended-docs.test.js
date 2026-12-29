@@ -5,10 +5,11 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const repo = path.join(__dirname, '..');
 const plugin = path.join(repo, 'plugins', 'trailhead');
-const read = (...rel) => fs.readFileSync(path.join(...rel), 'utf8');
+const read = (...rel) => readDoc(path.join(...rel));
 const line = (text, start) => text.split('\n').find((l) => l.startsWith(start));
 
 let passed = 0;

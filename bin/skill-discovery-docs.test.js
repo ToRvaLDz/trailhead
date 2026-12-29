@@ -6,9 +6,10 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { codexSkillAdapterHeader } = require('./lib/codex-projection.js');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const root = path.join(__dirname, '..');
-const ref = fs.readFileSync(path.join(root, 'plugins', 'trailhead', 'skills', '_shared', 'configuration-reference.md'), 'utf8');
+const ref = readDoc(path.join(root, 'plugins', 'trailhead', 'skills', '_shared', 'configuration-reference.md'));
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -37,7 +38,7 @@ ok('Codex adapter section I', header.includes('## I. Skill discovery'));
 ok('Codex adapter passes --host-search no', header.includes('--host-search no'));
 
 // --- #427: the shared protocol and its call sites ---
-const read = (...rel) => fs.readFileSync(path.join(root, ...rel), 'utf8');
+const read = (...rel) => readDoc(path.join(root, ...rel));
 const EM = String.fromCharCode(0x2014);
 const skillsDir = ['plugins', 'trailhead', 'skills'];
 const proto = read(...skillsDir, '_shared', 'skill-discovery.md');

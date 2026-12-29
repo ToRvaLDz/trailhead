@@ -5,9 +5,10 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const skills = path.resolve(__dirname, '..', 'plugins', 'trailhead', 'skills');
-const read = (p) => fs.readFileSync(path.join(skills, p), 'utf8');
+const read = (p) => readDoc(path.join(skills, p));
 const commands = read('_shared/substrate-commands.md');
 const charting = read('trailhead-chart/references/charting.md');
 const chart = read('trailhead-chart/SKILL.md');

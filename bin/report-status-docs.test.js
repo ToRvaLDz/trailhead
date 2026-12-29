@@ -9,12 +9,13 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 
 const skills = path.join(__dirname, '..', 'plugins', 'trailhead', 'skills');
-const read = (...p) => fs.readFileSync(path.join(skills, ...p), 'utf8');
+const read = (...p) => readDoc(path.join(skills, ...p));
 const techniques = read('_shared', 'techniques.md');
 const verify = read('_shared', 'techniques', 'verify.md');
 const codeReview = read('_shared', 'techniques', 'code-review.md');

@@ -5,9 +5,10 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const root = path.resolve(__dirname, '..');
-const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const read = (p) => readDoc(path.join(root, p));
 const engines = read('plugins/trailhead/skills/trailhead-work/references/ticket-engines.md');
 const blocks = read('scripts/agent-blocks.md');
 const agent = read('plugins/trailhead/agents/trailhead-plan.md');

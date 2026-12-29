@@ -7,9 +7,10 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 const root = path.resolve(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => readDoc(path.join(root, rel));
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
 const EM = String.fromCharCode(0x2014);

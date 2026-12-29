@@ -6,6 +6,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { readDoc } = require('./lib/split-blocks.js');
 
 let passed = 0;
 const ok = (name, cond) => { assert.ok(cond, name); passed++; };
@@ -15,9 +16,9 @@ const refs = path.join(plugin, 'skills', 'trailhead-work', 'references');
 const briefPath = path.join(refs, 'executor-brief.md');
 const exists = fs.existsSync(briefPath);
 ok('executor-brief.md exists', exists);
-const brief = fs.readFileSync(briefPath, 'utf8');
+const brief = readDoc(briefPath);
 const lb = brief.toLowerCase();
-const engines = fs.readFileSync(path.join(refs, 'ticket-engines.md'), 'utf8');
+const engines = readDoc(path.join(refs, 'ticket-engines.md'));
 const lines = engines.split('\n');
 
 const block = (startPrefix, from = 0) => {
@@ -124,7 +125,7 @@ for (const a of ['trailhead-executor', 'trailhead-fix']) {
   const md = fs.readFileSync(path.join(plugin, 'agents', `${a}.md`), 'utf8');
   ok(`${a}.md points to executor-brief.md`, md.includes('trailhead-work/references/executor-brief.md'));
 }
-const techniques = fs.readFileSync(path.join(plugin, 'skills', '_shared', 'techniques.md'), 'utf8');
+const techniques = readDoc(path.join(plugin, 'skills', '_shared', 'techniques.md'));
 ok('techniques.md: Execute and Fix inject executor-brief.md, not the whole step',
   techniques.includes('trailhead-work/references/executor-brief.md'));
 

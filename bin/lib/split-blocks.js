@@ -1,0 +1,67 @@
+'use strict';
+// Skill lines over 2000 characters are split into sub-bullets or paragraphs (#461).
+// The docs tests assert on single lines, so they read the skill files through
+// readDoc, which joins each split block back into its old single line.
+// A block is listed here: renaming its first words, its last piece or its opening
+// sentence in the skill file means updating this table too.
+const fs = require('fs');
+const path = require('path');
+
+// Path under skills/ -> blocks in file order: `from` starts the first line,
+// `to` starts the last piece, `opening` is the sentence the split added.
+const SPLITS = {};
+
+// Path under skills/ -> table rows whose tail became a paragraph below the table:
+// `from` starts the row, `to` starts the paragraph, `pointer` is what the row got instead.
+const ROWS = {};
+
+const bare = (line) => line.replace(/^\s*(?:- )?/, '');
+
+function seek(lines, start, test, rel, what, text) {
+  const at = lines.findIndex((line, i) => i >= start && test(line));
+  if (at < 0) throw new Error(`split-blocks: ${rel}: ${what} not found: ${text}`);
+  return at;
+}
+
+function joinBlock(rel, lines, start, { from, to, opening }) {
+  const first = seek(lines, start, (l) => l.trimStart().startsWith(from), rel, 'from', from);
+  const last = seek(lines, first + 1, (l) => bare(l).startsWith(to), rel, 'to', to);
+  let head = lines[first];
+  if (opening) {
+    if (!head.endsWith(` ${opening}`)) throw new Error(`split-blocks: ${rel}: opening not found: ${opening}`);
+    head = head.slice(0, -(opening.length + 1));
+  }
+  const pieces = lines.slice(first + 1, last + 1).filter((l) => l !== '').map(bare);
+  const joined = [head, ...pieces].join(' ');
+  return { lines: [...lines.slice(0, first), joined, ...lines.slice(last + 1)], next: first + 1 };
+}
+
+function joinRow(rel, lines, { from, to, pointer }) {
+  const row = seek(lines, 0, (l) => l.startsWith(from), rel, 'row', from);
+  const tail = seek(lines, row + 1, (l) => l.startsWith(to), rel, 'tail', to);
+  const end = `${pointer} |`;
+  if (!lines[row].endsWith(end)) throw new Error(`split-blocks: ${rel}: pointer not found: ${pointer}`);
+  if (lines[tail - 1] !== '') throw new Error(`split-blocks: ${rel}: no blank line before: ${to}`);
+  const joined = `${lines[row].slice(0, -end.length)} ${lines[tail]} |`;
+  return [...lines.slice(0, row), joined, ...lines.slice(row + 1, tail - 1), ...lines.slice(tail + 1)];
+}
+
+function joinBlocks(rel, text, { splits = SPLITS, rows = ROWS } = {}) {
+  const blocks = splits[rel] || [];
+  const tails = rows[rel] || [];
+  if (blocks.length === 0 && tails.length === 0) return text;
+  const joined = blocks.reduce(
+    (state, block) => joinBlock(rel, state.lines, state.next, block),
+    { lines: text.split('\n'), next: 0 },
+  );
+  return tails.reduce((lines, row) => joinRow(rel, lines, row), joined.lines).join('\n');
+}
+
+function readDoc(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  const parts = path.resolve(file).split(path.sep);
+  const at = parts.lastIndexOf('skills');
+  return at < 0 ? text : joinBlocks(parts.slice(at + 1).join('/'), text);
+}
+
+module.exports = { SPLITS, joinBlocks, readDoc };
