@@ -711,8 +711,6 @@ for (const [key, from, to] of [
   const claudeLine = '- models.plan: claude-opus-4-8 -> claude-opus-5-6 (new default)';
   ok('Claude-only pins: the Claude Code notice is unchanged',
     reviewNotice(claudePin, '0.28.0', 'claude') === unchanged(claudeLine, '', '/trailhead:config'));
-  ok('Claude-only pins: the Codex notice is unchanged',
-    reviewNotice(claudePin, '0.28.0', 'codex') === unchanged(claudeLine, '', '$trailhead config'));
   ok('Codex pin: the Codex notice is unchanged',
     reviewNotice(codexPin, '0.28.0', 'codex') === unchanged(
       '- models.codex.plan: gpt-5.6-sol -> gpt-6.2-sol (new default)',
@@ -747,6 +745,45 @@ for (const [key, from, to] of [
   ok('check() with no host passed: choice 3 carries the Codex ask, before the ack instruction',
     clause.includes('(models.codex.codebase-map)') &&
     notice.indexOf(clause) < notice.indexOf('Once the user has answered, run:'));
+}
+
+// --- Choice 3 on Codex settles the Claude pins the menu does not ask (#465) ---
+{
+  const codexPin = [{ key: 'models.codex.plan', from: 'gpt-5.6-sol', to: 'gpt-6.2-sol' }];
+  const claudePin = [{ key: 'models.plan', from: 'claude-opus-4-8', to: 'claude-opus-5-6' }];
+  const choice3 = (notice) => notice.split('\n').find((l) => l.startsWith('3) ')) || '';
+
+  const notice = reviewNotice(claudePin, '0.28.0', 'codex');
+  const line = choice3(notice);
+  ok('Codex, Claude pin: choice 3 asks each Claude key before the ack',
+    line.startsWith('3) open $trailhead config to pick per key.') && /before the ack, ask the user about each/.test(line));
+  ok('Codex, Claude pin: choice 3 names the key', line.includes('(models.plan)'));
+  ok('Codex, Claude pin: choice 3 offers the new default, another Claude id or keeping it',
+    /new default, another Claude model id, or keep it as it is/.test(line));
+  ok('Codex, Claude pin: choice 3 says where to write and keeps the effort',
+    /config file its line names, effort unchanged/.test(line));
+  ok('Codex, Claude pin: choice 3 does not mention the installer', !/installer/.test(line));
+  ok('Codex, Claude pin: the notice has no em-dash', !notice.includes('\u2014'));
+
+  const mixed = choice3(reviewNotice(
+    [...claudePin, ...codexPin, { key: 'models.execute', from: 'claude-sonnet-5', to: 'claude-sonnet-5-6' }],
+    '0.28.0', 'codex'));
+  ok('Codex, mixed pins: choice 3 names only the Claude keys',
+    mixed.includes('(models.plan, models.execute)') && !mixed.includes('models.codex.'));
+
+  const savedCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-choice3-codexhome-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trailhead-mdr-choice3-codex-'));
+  fs.mkdirSync(path.join(tmp, '.trailhead'));
+  fs.writeFileSync(path.join(tmp, '.trailhead', 'config.json'),
+    JSON.stringify({ models: { plan: 'claude-opus-4-8' } }));
+  const checked = check(tmp, { host: 'codex' });
+  const clause = choice3(checked);
+  ok('check() on Codex: choice 3 carries the Claude ask, before the ack instruction',
+    /That menu does not ask the Claude keys \(/.test(clause) && clause.includes('models.plan') &&
+    checked.indexOf(clause) < checked.indexOf('Once the user has answered, run:'));
+  if (savedCodexHome === undefined) delete process.env.CODEX_HOME;
+  else process.env.CODEX_HOME = savedCodexHome;
 }
 
 console.log(`model-defaults-review.test.js: ${passed} assertions passed`);
