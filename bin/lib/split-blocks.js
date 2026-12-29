@@ -42,7 +42,7 @@ const SPLITS = {
     { from: '**The commit-msg git hook (host-independ', to: 'Report one result-oriented line:', then: '**Outward commands (hookless hosts).** O' },
   ],
   '_shared/techniques.md': [
-    { from: '**Dispatch each technique to its trailhe', to: '**Never `cd` (or', then: '**Route every step through model-route.j' },
+    { from: '**Dispatch each technique to its trailhe', to: '**Search-command hygiene', then: '**Route every step through model-route.j' },
     { from: '**Route every step through model-route.j', to: 'Two cases sit outside', then: '**Reviews never block the session (engin' },
   ],
   '_shared/techniques/acceptance-testing.md': [
